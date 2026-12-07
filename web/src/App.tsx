@@ -6,10 +6,13 @@ import { ago, naira } from "./format.ts";
 import Activity from "./pages/Activity.tsx";
 import Approvals from "./pages/Approvals.tsx";
 import Bills from "./pages/Bills.tsx";
+import Docs from "./pages/Docs.tsx";
+import HowItWorks from "./pages/HowItWorks.tsx";
 import Landing from "./pages/Landing.tsx";
 import { CompanyPicker, CreateCompanyPanel, SignInPanel } from "./pages/Onboarding.tsx";
 import Overview from "./pages/Overview.tsx";
 import Rules from "./pages/Rules.tsx";
+import SecurityPage from "./pages/SecurityPage.tsx";
 
 // ------------------------------------------------------------- routing
 
@@ -60,6 +63,9 @@ export default function App() {
     restore().then(setSignedIn);
   }, []);
 
+  if (hash.startsWith("#/how-it-works")) return <HowItWorks />;
+  if (hash.startsWith("#/security")) return <SecurityPage />;
+  if (hash.startsWith("#/docs")) return <Docs />;
   if (!hash.startsWith("#/app")) return <Landing />;
   if (signedIn === null) return <div className="spinner">Loading…</div>;
   if (!signedIn) return <SignInPanel onIn={() => setSignedIn(true)} />;

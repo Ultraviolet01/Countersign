@@ -48,7 +48,7 @@ Agent (separate process, agent key) ──► /v1/agent API: due, pay, propose
 | Invoice reader | [`server/src/invoices.ts`](server/src/invoices.ts) |
 | Telegram bot | [`server/src/telegram/bot.ts`](server/src/telegram/bot.ts) |
 | Database schema | [`server/src/db/schema.sql`](server/src/db/schema.sql) |
-| Web app: landing page and owner dashboard | [`web/src/`](web/src/) |
+| Web app: landing and guide pages, owner dashboard | [`web/src/`](web/src/) |
 
 ### Why the agent can't go past the line
 
@@ -101,7 +101,7 @@ With no `VITE_SUPABASE_URL` set, the app runs in demo mode: "Open the demo compa
 
 ![Overview](docs/screenshots/overview.png)
 
-More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/first-company.png), [setup checklist](docs/screenshots/setup-checklist.png), [landing](docs/screenshots/landing.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
+More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/first-company.png), [setup checklist](docs/screenshots/setup-checklist.png), [landing](docs/screenshots/landing.png), [how it works](docs/screenshots/how-it-works.png), [security](docs/screenshots/security.png), [docs](docs/screenshots/docs.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
 
 #### First visit
 
@@ -119,7 +119,10 @@ More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/
 
 | Page | What's on it |
 |---|---|
-| Landing (`#/`) | What Countersign does, how it works, and what the agent's key can and can't call |
+| Landing (`#/`) | What Countersign does; a ship that rides under its load line while the agent pays, and sinks past it when a payment waits for you; how it works; what the agent's key can and can't call |
+| How it works (`#/how-it-works`) | The three parts, drawing the line, one agent round step by step, what gets decided, a bill's life, Telegram, and where AI is used |
+| Security (`#/security`) | Who can do what, every protection with the file that enforces it, the stolen-key attacks, and known limits |
+| Docs (`#/docs`) | Running it, setting up a company, the agent, Google sign-in, payout providers, Excel, and the API |
 | Overview | Payout balance with the next 14 days of bills against the cash buffer, what needs you, the agent's 24-hour spend, recent decisions, upcoming payments, active rules |
 | Approvals | Each payment waiting for you: the transfer, why it waits, every rule check, and Countersign / Reject / Reject and block payee |
 | Activity | Everything that happened, with who decided and the rule checked; filters, and Export to Excel |
