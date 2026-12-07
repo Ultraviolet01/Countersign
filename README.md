@@ -88,6 +88,16 @@ For a real setup, copy `server/.env.example` to `server/.env` and fill in:
 
 The agent runs as its own process (`npm run agent`) and needs only `COUNTERSIGN_API_URL` and `COUNTERSIGN_AGENT_KEY`.
 
+### With Docker
+
+```bash
+docker build -t countersign server
+docker run -p 8787:8787 --env-file server/.env countersign                       # the API
+docker run --env-file server/.env countersign npx tsx src/agent/main.ts          # the agent
+```
+
+The image runs as an unprivileged user and has a health check on `/health`. In production it refuses to start without `SUPABASE_URL`, and refuses `ALLOW_DEV_AUTH`. CI builds the image and checks that it starts on every push.
+
 ### Payout providers
 
 - **Demo bank** (`PAYOUT_PROVIDER=demo`, the default). Made-up accounts with made-up registered names, a balance held in memory, and transfers that settle after `DEMO_SETTLE_MS`. Nothing real moves. It's labelled as demo data everywhere it appears.

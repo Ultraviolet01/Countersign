@@ -17,3 +17,15 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - run: npm run verify
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t countersign server
+      - name: Start it and check /health
+        run: |
+          docker run -d --name api -p 8787:8787 -e SUPABASE_URL=https://placeholder.supabase.co countersign
+          for i in $(seq 1 30); do curl -sf localhost:8787/health && exit 0; sleep 1; done
+          docker logs api; exit 1
