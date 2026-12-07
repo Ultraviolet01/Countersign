@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Forecast } from "../api.ts";
 import { go, useCompany } from "../App.tsx";
-import { ExportModal, NewBillModal } from "../components/forms.tsx";
+import { AddPayeeModal, ExportModal, NewBillModal } from "../components/forms.tsx";
 import { Chip, Icon, LineMark, Loading, useLoad } from "../components/ui.tsx";
 import { ACTIVITY_TONE, reason } from "../reasons.ts";
 import { age, ago, amount, compact, longToday, naira, plural, shortDate } from "../format.ts";
@@ -10,10 +10,10 @@ const DAY = 86_400_000;
 
 export default function Overview() {
   const { company, version, agentKey } = useCompany();
-  const [modal, setModal] = useState<"bill" | "export" | null>(null);
+  const [modal, setModal] = useState<"bill" | "export" | "payee" | null>(null);
   const d = useLoad(
     async () => {
-      const [co, f, open, act, due, payees, payments] = await Promise.all([
+      const [co, f, open, act, due, payees, payments, setup] = await Promise.all([
         api.company(company.id),
         api.forecast(company.id, 14),
         api.proposals(company.id, "open"),
@@ -21,13 +21,14 @@ export default function Overview() {
         api.due(company.id, 14),
         api.payees(company.id),
         api.payments(company.id),
+        api.setup(company.id),
       ]);
-      return { co, f, open: open.proposals, act: act.items, due: due.items, payees: payees.payees, payments: payments.payments };
+      return { setup, co, f, open: open.proposals, act: act.items, due: due.items, payees: payees.payees, payments: payments.payments };
     },
     [company.id, version],
   );
   if (!d.data) return <Loading error={d.error} />;
-  const { co, f, open, act, due, payees, payments } = d.data;
+  const { co, f, open, act, due, payees, payments, setup } = d.data;
   const shortDays = f.days.filter((x) => x.bills.length && x.balance_after < f.cash_buffer).length;
   const since = Date.now() - DAY;
   const spent24 = payments.filter((p) => p.paid_by === "agent" && (p.status === "pending" || p.status === "success") && new Date(p.created_at).getTime() > since).reduce((a, p) => a + p.amount, 0);
@@ -49,6 +50,8 @@ export default function Overview() {
           <button className="btn primary" onClick={() => setModal("bill")}>New bill</button>
         </div>
       </div>
+
+      {setup.done < setup.total && <Setup company={company.name.replace(/ \(demo\)$/, "")} setup={setup} onPayee={() => setModal("payee")} onBill={() => setModal("bill")} />}
 
       <div className="grid g-main" style={{ alignItems: "start" }}>
         <div className="card">
@@ -108,7 +111,7 @@ export default function Overview() {
         />
         <StatCard
           title="Agent"
-          sub={agentKey ? `Key "${agentKey.label}", checked in ${ago(agentKey.last_used_at)}` : "No agent key"}
+          sub={agentKey ? (agentKey.last_used_at ? `Key "${agentKey.label}", checked in ${ago(agentKey.last_used_at)}` : `Key "${agentKey.label}", no check-in yet`) : "No agent key"}
           tag="24 hours"
           value={amount(spent24)}
           fill={Math.min(1, spent24 / Math.max(1, company.daily_cap))}
@@ -124,7 +127,7 @@ export default function Overview() {
           unit={`of ${payees.length} approved`}
           fill={payees.length ? payees.filter((p) => p.status === "allowed").length / payees.length : 0}
           note={`${payees.filter((p) => p.name_check === "mismatch").length} with a bank-name mismatch, ${payees.filter((p) => p.status === "blocked").length} blocked`}
-          chip={payees.some((p) => p.name_check === "mismatch" && p.status !== "blocked") ? <Chip tone="gold">Check a bank name</Chip> : <Chip tone="green">Names checked with banks</Chip>}
+          chip={payees.some((p) => p.name_check === "mismatch" && p.status !== "blocked") ? <Chip tone="gold">Check a bank name</Chip> : payees.length ? <Chip tone="green">Names checked with banks</Chip> : <Chip tone="grey">No payees yet</Chip>}
         />
       </div>
 
@@ -201,6 +204,7 @@ export default function Overview() {
 
       {modal === "bill" && <NewBillModal onClose={() => setModal(null)} />}
       {modal === "export" && <ExportModal onClose={() => setModal(null)} />}
+      {modal === "payee" && <AddPayeeModal onClose={() => setModal(null)} />}
     </>
   );
 }
@@ -313,5 +317,47 @@ function Callout({ x, y, text, tone, W }: { x: number; y: number; text: string; 
       <rect x={left} y={ty} width={w} height="26" rx="5" fill="#fff" stroke={c} />
       <text x={left + 11} y={ty + 17} fontSize="13" fill={c}>{text}</text>
     </g>
+  );
+}
+
+const STEP_NOTE: Record<string, string> = {
+  limits: "Per payment, per 24 hours, and the cash buffer the agent must keep",
+  payee: "Suppliers and staff. Countersign asks each bank whose name is on the account",
+  bill: "What, to whom, how much and when: typed in, read from an invoice, or imported from Excel",
+  agent: "A key that can only pay listed bills inside your line, or send them to you",
+  telegram: "Countersign or reject from your phone, with the reason attached",
+  first_payment: "The agent pays the first bill that falls due inside your line",
+};
+
+/** "Finish setting up": what's left before the agent can look after this company's bills. */
+function Setup({ company, setup, onPayee, onBill }: { company: string; setup: { steps: { key: string; label: string; done: boolean }[]; done: number; total: number }; onPayee: () => void; onBill: () => void }) {
+  const action: Record<string, React.ReactNode> = {
+    limits: <button className="btn small" onClick={() => go("#/app/rules")}>Set limits</button>,
+    payee: <button className="btn primary small" onClick={onPayee}>Add payee</button>,
+    bill: <button className="btn small" onClick={onBill}>New bill</button>,
+    agent: <button className="btn small" onClick={() => go("#/app/rules")}>Hire the agent</button>,
+    telegram: <button className="btn small" onClick={() => go("#/app/rules")}>Link Telegram</button>,
+  };
+  const next = setup.steps.find((s) => !s.done);
+  return (
+    <section className="setup">
+      <div>
+        <h2>Finish setting up {company}</h2>
+        <p className="why">{setup.done} of {setup.total} done. {next?.key === "payee" || next?.key === "bill" ? "Until there's a payee and a bill, the agent has nothing it may pay." : "A few steps left before the agent looks after this company's bills."}</p>
+        <div className="bar" style={{ marginTop: 14 }}><i style={{ width: `${Math.round((setup.done / setup.total) * 100)}%` }} /></div>
+      </div>
+      <div className="checklist">
+        {setup.steps.map((s) => (
+          <div key={s.key} className={`ck${s.done ? " done" : ""}`}>
+            <span className="box">{s.done && <Icon name="check" size={13} stroke={2.5} />}</span>
+            <span className="t">
+              <b>{s.label}</b>
+              <span>{STEP_NOTE[s.key] ?? ""}</span>
+            </span>
+            {!s.done && action[s.key]}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

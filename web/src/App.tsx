@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type AgentKey, type Company } from "./api.ts";
-import { demoMode, enterDemo, restore, sendLink, signOut } from "./auth.ts";
+import { demoMode, restore, signOut, whoAmI } from "./auth.ts";
 import { Icon, Toasts, errorText, toast } from "./components/ui.tsx";
-import { ago, naira, toKobo } from "./format.ts";
+import { ago, naira } from "./format.ts";
 import Activity from "./pages/Activity.tsx";
 import Approvals from "./pages/Approvals.tsx";
 import Bills from "./pages/Bills.tsx";
 import Landing from "./pages/Landing.tsx";
+import { CompanyPicker, CreateCompanyPanel, SignInPanel } from "./pages/Onboarding.tsx";
 import Overview from "./pages/Overview.tsx";
 import Rules from "./pages/Rules.tsx";
 
@@ -61,51 +62,12 @@ export default function App() {
 
   if (!hash.startsWith("#/app")) return <Landing />;
   if (signedIn === null) return <div className="spinner">Loading…</div>;
-  if (!signedIn) return <SignIn onIn={() => setSignedIn(true)} />;
+  if (!signedIn) return <SignInPanel onIn={() => setSignedIn(true)} />;
   return (
     <>
       <Shell page={hash.split("/")[2] ?? "overview"} sub={hash.split("/")[3]} onSignOut={() => signOut().then(() => setSignedIn(false))} />
       <Toasts />
     </>
-  );
-}
-
-// ------------------------------------------------------------- sign in
-
-function SignIn({ onIn }: { onIn: () => void }) {
-  const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <div className="signin">
-      <div className="card">
-        <a className="wordmark" href="#/" style={{ padding: 0 }}>COUNTERSIGN</a>
-        <h2 className="serif" style={{ fontSize: 32, margin: "26px 0 8px" }}>Sign in</h2>
-        {demoMode ? (
-          <>
-            <p className="muted">This copy runs in demo mode: a made-up company, a demo bank and no real money.</p>
-            <button className="btn primary block" onClick={() => (enterDemo(), onIn())}>Open the demo</button>
-          </>
-        ) : sent ? (
-          <div className="ok">Check {email} for a sign-in link.</div>
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendLink(email).then(() => setSent(true), (x) => setErr(errorText(x)));
-            }}
-          >
-            <p className="muted">We'll email you a link. No password.</p>
-            <div className="field">
-              <label htmlFor="email">Work email</label>
-              <input id="email" className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            {err && <div className="error">{err}</div>}
-            <button className="btn primary block" style={{ marginTop: 10 }}>Email me a link</button>
-          </form>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -128,7 +90,10 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
     api.companies().then((r) => setCompanies(r.companies), (e) => setErr(errorText(e)));
   }, [version]);
 
-  const company = companies?.find((c) => c.id === companyId) ?? companies?.[0] ?? null;
+  const [adding, setAdding] = useState(false);
+  const chosen = companies?.find((c) => c.id === companyId) ?? null;
+  // One company: open it. Several and none chosen yet: let the owner choose.
+  const company = chosen ?? (companies && companies.length === 1 ? companies[0]! : null);
 
   // The sidebar's badge and agent panel; refreshed every 20 seconds.
   useEffect(() => {
@@ -144,7 +109,10 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
 
   if (err) return <div className="signin"><div className="card"><div className="error">{err}</div><button className="btn" style={{ marginTop: 14 }} onClick={onSignOut}>Sign out</button></div></div>;
   if (!companies) return <div className="spinner">Loading…</div>;
-  if (!company) return <CreateCompany onDone={(c) => (setCompanyId(c.id), refresh())} />;
+  const created = (c: Company) => (setCompanyId(c.id), setAdding(false), go("#/app/overview"), refresh());
+  if (companies.length === 0 || adding)
+    return <CreateCompanyPanel first={companies.length === 0} onCreated={created} onClose={companies.length ? () => setAdding(false) : undefined} onSignOut={onSignOut} />;
+  if (!company) return <CompanyPicker companies={companies} onPick={setCompanyId} onAdd={() => setAdding(true)} onSignOut={onSignOut} />;
 
   const ctx: Ctx = { company, companies, openCount, agentKey, version, refresh, setCompanyId };
   const current = PAGES.find((p) => p.key === page)?.key ?? "overview";
@@ -153,19 +121,7 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
       <div className="app">
         <aside className="side">
           <a className="wordmark" href="#/">COUNTERSIGN</a>
-          <div className="cobox">
-            <div className="between">
-              {companies.length > 1 ? (
-                <select value={company.id} onChange={(e) => setCompanyId(e.target.value)} aria-label="Company">
-                  {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              ) : (
-                <span style={{ fontWeight: 500 }}>{company.name.replace(/ \(demo\)$/, "")}</span>
-              )}
-              <span className="tag">{demoMode ? "Demo" : "Live"}</span>
-            </div>
-            <div className="mono muted" style={{ marginTop: 6 }}>{company.owner_email ?? "Demo bank · Naira"}</div>
-          </div>
+          <CompanySwitch company={company} companies={companies} onPick={setCompanyId} onAdd={() => setAdding(true)} />
           <nav className="nav">
             {PAGES.map((p) => (
               <a key={p.key} href={`#/app/${p.key}`} className={current === p.key ? "on" : ""}>
@@ -176,7 +132,10 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
             ))}
           </nav>
           <AgentPanel />
-          <button className="linkbtn signout" onClick={onSignOut}>Sign out</button>
+          <div className="signedin">
+            <span className="muted" title={whoAmI()?.email ?? undefined}>{whoAmI()?.email ?? whoAmI()?.name ?? ""}</span>
+            <button className="linkbtn" onClick={onSignOut}>Sign out</button>
+          </div>
         </aside>
         <main className="main">
           {current === "overview" && <Overview />}
@@ -187,6 +146,43 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
         </main>
       </div>
     </CompanyCtx.Provider>
+  );
+}
+
+/** The company card at the top of the sidebar. Clicking it opens "Your companies" and "Add a company". */
+function CompanySwitch({ company, companies, onPick, onAdd }: { company: Company; companies: Company[]; onPick: (id: string) => void; onAdd: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest(".cs")) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => (document.removeEventListener("mousedown", close), document.removeEventListener("keydown", close));
+  }, [open]);
+  return (
+    <div className="cs">
+      <button className={`cobox${open ? " open" : ""}`} onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}>
+        <div className="between">
+          <span style={{ fontWeight: 500 }}>{company.name.replace(/ \(demo\)$/, "")}</span>
+          <span className="tag">{demoMode ? "Demo" : "Live"}</span>
+        </div>
+        <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>{naira(company.per_payment_cap)} per payment · {company.paused ? "paused" : "running"}</div>
+      </button>
+      {open && (
+        <div className="cs-menu" role="menu">
+          <p className="muted" style={{ fontSize: 12, margin: "4px 10px 6px" }}>Your companies</p>
+          {companies.map((c) => (
+            <button key={c.id} role="menuitem" className={`cs-item${c.id === company.id ? " on" : ""}`} onClick={() => (onPick(c.id), setOpen(false), go("#/app/overview"))}>
+              <span className="badge">{(c.name.trim()[0] ?? "?").toUpperCase()}</span>
+              <span>{c.name}</span>
+            </button>
+          ))}
+          <button role="menuitem" className="cs-item add" onClick={() => (setOpen(false), onAdd())}>+ Add a company</button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -222,38 +218,6 @@ function AgentPanel() {
       <button className="btn ghost-dark block" onClick={toggle}>
         <Icon name={company.paused ? "check" : "pause"} size={18} /> {company.paused ? "Resume payments" : "Pause all payments"}
       </button>
-    </div>
-  );
-}
-
-function CreateCompany({ onDone }: { onDone: (c: Company) => void }) {
-  const [name, setName] = useState("");
-  const [cap, setCap] = useState("500,000");
-  const [daily, setDaily] = useState("1,000,000");
-  const [buffer, setBuffer] = useState("500,000");
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <div className="signin">
-      <form
-        className="card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          api
-            .createCompany(name, { per_payment_cap: toKobo(cap), daily_cap: toKobo(daily), cash_buffer: toKobo(buffer) })
-            .then((r) => onDone(r.company), (x) => setErr(errorText(x)));
-        }}
-      >
-        <span className="wordmark" style={{ padding: 0 }}>COUNTERSIGN</span>
-        <h2 className="serif" style={{ fontSize: 32, margin: "22px 0 6px" }}>Draw your line</h2>
-        <p className="muted">The agent pays alone only inside these limits. You can change them later in Rules.</p>
-        <Field label="Company name"><input className="input" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="Per payment, at most (₦)"><input className="input" required value={cap} onChange={(e) => setCap(e.target.value)} /></Field>
-        <Field label="Per 24 hours, at most (₦)"><input className="input" required value={daily} onChange={(e) => setDaily(e.target.value)} /></Field>
-        <Field label="Always keep at least (₦), the cash buffer"><input className="input" required value={buffer} onChange={(e) => setBuffer(e.target.value)} /></Field>
-        {err && <div className="error">{err}</div>}
-        <button className="btn primary block" style={{ marginTop: 8 }}>Create company</button>
-        <p className="muted" style={{ fontSize: 13 }}>Example: with these, a {naira(45_000_00)} hosting bill is paid alone; {naira(2_400_000_00)} rent waits for you.</p>
-      </form>
     </div>
   );
 }

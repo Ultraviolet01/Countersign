@@ -97,11 +97,25 @@ npm install
 npm run dev        # http://localhost:5173, talks to the API on :8787 through Vite's proxy
 ```
 
-With no `VITE_SUPABASE_URL` set, the app runs in demo mode: "Open the demo" signs in as `dev:demo-owner` (the API must have `ALLOW_DEV_AUTH=1`). With Supabase set, owners sign in with an emailed link. `npm run build` writes a static site to `web/dist/`; set `VITE_API_URL` if the API lives on another host. Other settings are in [`web/.env.example`](web/.env.example).
+With no `VITE_SUPABASE_URL` set, the app runs in demo mode: "Open the demo company" signs in as `dev:demo-owner` (the API must have `ALLOW_DEV_AUTH=1`). With Supabase set, owners sign in with Google. `npm run build` writes a static site to `web/dist/`; set `VITE_API_URL` if the API lives on another host. Other settings are in [`web/.env.example`](web/.env.example).
 
 ![Overview](docs/screenshots/overview.png)
 
-More: [landing](docs/screenshots/landing.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
+More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/first-company.png), [setup checklist](docs/screenshots/setup-checklist.png), [landing](docs/screenshots/landing.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
+
+#### First visit
+
+1. **Sign in.** "Continue with Google" (or "Open the demo company" in demo mode). The same button creates the account.
+2. **Name your first company and draw its line:** per-payment limit, 24-hour limit and cash buffer. "Hire Countersign's agent now" is ticked by default; the agent's key is then shown once.
+3. **Finish setting up.** A checklist on the Overview: add a payee (the bank's name is checked), list a bill, hire the agent, link Telegram, first bill paid. Each step has its button.
+4. **Several companies?** After sign-in you choose one; the company card at the top of the sidebar switches between them and adds more.
+
+#### Turning on Google sign-in
+
+1. In Supabase: Authentication → Sign In / Providers → Google. Turn it on and paste a Google OAuth client ID and secret ([Supabase guide](https://supabase.com/docs/guides/auth/social-login/auth-google)).
+2. In Google Cloud, add `https://<project>.supabase.co/auth/v1/callback` as the client's authorised redirect URI.
+3. In Supabase: Authentication → URL Configuration. Add the app's address (for example `http://localhost:5173` and your deployed URL) to the redirect URLs.
+4. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `web/.env`, and `SUPABASE_URL` in `server/.env`. The API checks Google sign-ins the same way as any Supabase session.
 
 | Page | What's on it |
 |---|---|
