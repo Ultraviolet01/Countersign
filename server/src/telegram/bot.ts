@@ -44,6 +44,7 @@ export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const REASONS: Record<string, string> = {
   new_payee: "New payee you have not approved",
   name_mismatch: "Bank's name on the account does not match",
+  long_overdue: "Over 30 days overdue",
   over_per_payment_cap: "Over your per-payment limit",
   over_daily_cap: "Over your daily limit",
   too_many_payments: "Too many payments today",
@@ -78,6 +79,26 @@ export class CountersignBot {
     if (ev.type === "proposal") {
       const p = (await this.cs.proposals(companyId)).find((x) => x.id === ev.proposalId);
       if (p) await this.sendProposal(company.telegram_chat_id, company.name, p);
+    } else if (ev.type === "agent_key_expiring" || ev.type === "agent_key_expired") {
+      const day = ev.expiresAt.toISOString().slice(0, 10);
+      await this.tg.send(
+        company.telegram_chat_id,
+        ev.type === "agent_key_expiring"
+          ? `⏳ <b>Agent key ends soon</b> · ${esc(company.name)}
+The key "${esc(ev.label)}" stops working on ${day}. Create a new one in the app so bills keep getting paid.`
+          : `⛔ <b>The agent has stopped</b> · ${esc(company.name)}
+Its key "${esc(ev.label)}" ended on ${day}, so no bills are being paid. Create a new key in the app.`,
+        this.appUrl ? [[{ text: "Open Countersign", url: this.appUrl }]] : undefined,
+      );
+    } else if (ev.type === "shortfall") {
+      const list = ev.bills.slice(0, 5).map((b) => `• ${esc(b.payee)} · ${naira(b.amount)}${b.critical ? " (critical)" : ""}`).join("\n");
+      await this.tg.send(
+        company.telegram_chat_id,
+        `📉 <b>Money runs short on ${ev.date}</b> · ${esc(company.name)}
+After that day's bills the balance would be ${naira(ev.balanceAfter)}, under your ${naira(ev.cashBuffer)} cash buffer.
+${list}
+Top up before then, or the agent will hold these for you.`,
+      );
     } else {
       const pm = (await this.cs.payments(companyId)).find((x) => x.id === ev.paymentId);
       if (pm) {
@@ -156,7 +177,22 @@ export class CountersignBot {
       }
       return this.tg.send(chatId, lines.length ? `<b>Next 14 days</b>\n${lines.join("\n")}` : "No bills due in the next 14 days.");
     }
-    return this.tg.send(chatId, "Commands: /pending, /due, /balance");
+    if (command === "/pause") {
+      // Telegram can make things stricter, never looser: unpausing is done in the app.
+      for (const co of companies) await this.cs.setPaused(co.id, `telegram:${chatId}`, true);
+      return this.tg.send(chatId, `⏸ <b>Paused.</b> The agent will pay nothing until you unpause in the app.`);
+    }
+    if (command === "/forecast") {
+      const lines: string[] = [];
+      for (const co of companies) {
+        const f = await this.cs.forecast(co.id, 14);
+        lines.push(`<b>${esc(co.name)}</b> · now ${naira(f.balance)}`);
+        for (const day of f.days.filter((x) => x.bills.length)) lines.push(`${day.date} · out ${naira(day.out)} · left ${naira(day.balanceAfter)}`);
+        lines.push(f.shortfall ? `⚠️ Under your cash buffer on ${f.shortfall.date}.` : `✅ Stays above your cash buffer.`);
+      }
+      return this.tg.send(chatId, lines.join("\n"));
+    }
+    return this.tg.send(chatId, "Commands: /pending, /due, /forecast, /balance, /pause");
   }
 
   private async onButton(q: NonNullable<Update["callback_query"]>) {

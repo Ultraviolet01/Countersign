@@ -143,3 +143,51 @@ test("payout webhooks: only correctly signed Paystack events change a payment", 
   assert.equal(real.status, 200);
   assert.equal((await cs2.payments(co.id))[0]!.status, "success");
 });
+
+test("owner extras: CSV import and export, forecast, setup checklist, bulk payee status, reopening a rejected period", async () => {
+  const kemi = "test:kemi";
+  const id = (await req("POST", "/v1/companies", kemi, { name: "Kemi Foods", limits: { per_payment_cap: NGN(100_000), daily_cap: NGN(200_000), cash_buffer: NGN(100_000) } })).json.company.id;
+  assert.equal((await req("GET", `/v1/companies/${id}/setup`, kemi)).json.done, 1); // limits only
+
+  const csv = "payee,bank,account_number,amount,due,repeat,memo\nNorthwind Hosting,GTBank,0123456789,45000,2026-12-10,monthly,\"=cmd|' /C calc'!A0\"\nAdeola Properties,044,0234567891,900000,2026-12-12,none,Rent\n";
+  const imp = await app.request(`/v1/companies/${id}/bills/import`, { method: "POST", headers: { Authorization: `Bearer ${kemi}`, "Content-Type": "text/csv" }, body: csv });
+  assert.equal(imp.status, 201);
+  assert.equal(((await imp.json()) as any).imported, 2);
+  const badImport = await req("POST", `/v1/companies/${id}/bills/import`, kemi, { csv: "payee,bank,account_number,amount,due\nX,058,123,5,tomorrow\n" });
+  assert.equal(badImport.status, 400);
+  assert.equal(badImport.json.problems.length, 2);
+  assert.equal((await req("GET", `/v1/companies/${id}/bills`, kemi)).json.bills.length, 2); // nothing from the bad file
+
+  // Imported payees wait for the owner; approve both at once.
+  const payees = (await req("GET", `/v1/companies/${id}/payees`, kemi)).json.payees;
+  assert.ok(payees.every((p: any) => p.status === "unknown"));
+  const bulk = await req("POST", `/v1/companies/${id}/payees/status`, kemi, { payee_ids: payees.map((p: any) => p.id), status: "allowed" });
+  assert.ok(bulk.json.payees.every((p: any) => p.status === "allowed"));
+
+  const f = await req("GET", `/v1/companies/${id}/forecast?days=7`, kemi);
+  assert.equal(f.status, 200);
+  assert.equal(f.json.days.length, 8);
+  assert.equal(f.json.days[0].out, NGN(45_000));
+
+  const agent = (await req("POST", `/v1/companies/${id}/agent-keys`, kemi, {})).json.token;
+  const due = (await req("GET", "/v1/agent/due", agent)).json.items;
+  const rent = due.find((i: any) => i.payee.name === "Adeola Properties");
+  const hosting = due.find((i: any) => i.payee.name === "Northwind Hosting");
+  assert.equal((await req("POST", "/v1/agent/pay", agent, { bill_id: hosting.bill_id, period: 0 })).status, 201);
+  const prop = (await req("POST", "/v1/agent/propose", agent, { bill_id: rent.bill_id, period: 0 })).json.proposal;
+  await req("POST", `/v1/companies/${id}/proposals/${prop.id}/reject`, kemi, { note: "next month" });
+  assert.equal((await req("POST", "/v1/agent/propose", agent, { bill_id: rent.bill_id, period: 0 })).json.error, "owner_rejected");
+  assert.equal((await req("POST", `/v1/companies/${id}/bills/${rent.bill_id}/periods/0/reopen`, kemi, {})).status, 200);
+  assert.equal((await req("POST", "/v1/agent/propose", agent, { bill_id: rent.bill_id, period: 0 })).status, 201);
+  assert.equal((await req("POST", `/v1/companies/${id}/bills/${rent.bill_id}/periods/0/reopen`, "test:ada", {})).status, 404); // not Ada's company
+
+  const pay = await app.request(`/v1/companies/${id}/exports/payments.csv`, { headers: { Authorization: `Bearer ${kemi}` } });
+  assert.equal(pay.status, 200);
+  assert.match(pay.headers.get("content-type") ?? "", /text\/csv/);
+  const text = await pay.text();
+  assert.match(text, /^date,payee,memo,amount_naira/);
+  assert.match(text, /'=cmd/); // the formula from the CSV cannot run in a spreadsheet
+  const aud = await app.request(`/v1/companies/${id}/exports/audit.csv`, { headers: { Authorization: `Bearer ${kemi}` } });
+  assert.match(await aud.text(), /bills_imported/);
+  assert.equal((await req("GET", `/v1/companies/${id}/setup`, kemi)).json.steps.find((s: any) => s.key === "agent").done, true);
+});

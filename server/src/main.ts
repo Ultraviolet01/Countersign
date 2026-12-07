@@ -39,6 +39,11 @@ setInterval(() => {
   cs.reconcile(60_000).catch((e) => console.error("reconcile failed:", (e as Error).message));
 }, 60_000);
 
+// Warn the owner before things bite: agent key ending, money running short. Each alert is sent once.
+const sweep = () => cs.sweepAlerts().catch((e) => console.error("alert sweep failed:", (e as Error).message));
+setInterval(sweep, Number(env.ALERT_SWEEP_MINUTES ?? 15) * 60_000);
+setTimeout(sweep, 10_000);
+
 const port = Number(env.PORT ?? 8787);
 serve({ fetch: app.fetch, port });
 console.log(`Countersign API on :${port} (payouts: ${provider.name})`);

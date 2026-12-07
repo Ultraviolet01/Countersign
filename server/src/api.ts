@@ -3,13 +3,16 @@ import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
 import { NIGERIAN_BANKS } from "./banks.ts";
-import { AppError } from "./errors.ts";
+import { billsFromCsv, toCsv } from "./csv.ts";
+import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
-import { Countersign, type Company, type Payee, maskAccount } from "./service.ts";
+import { Countersign, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
 
 type Env = { Variables: { company: Company; actor: string; tokenId: string; me: { userId: string; email: string | null } } };
 
 const kobo = z.number().int().positive().max(1e14);
+/** A bill period: 0 is the first due date. 1,200 months is a century of monthly bills. */
+const periodNo = z.number().int().min(0).max(1200);
 const limits = z.object({
   per_payment_cap: z.number().int().min(0).max(1e14),
   daily_cap: z.number().int().min(0).max(1e14),
@@ -86,11 +89,11 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   agent.get("/check", async (c) => {
-    const q = z.object({ bill_id: z.string(), period: z.coerce.number().int().min(0) }).parse(c.req.query());
+    const q = z.object({ bill_id: z.string().max(64), period: z.coerce.number().pipe(periodNo) }).parse(c.req.query());
     return c.json(await cs.check(c.get("company").id, q.bill_id, q.period));
   });
 
-  const billPeriod = z.object({ bill_id: z.string(), period: z.number().int().min(0), note: z.string().max(1000).default("") });
+  const billPeriod = z.object({ bill_id: z.string().max(64), period: periodNo, note: z.string().max(1000).default("") });
 
   agent.post("/pay", async (c) => {
     const b = billPeriod.parse(await c.req.json());
@@ -145,10 +148,13 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   owner.patch("/companies/:id", async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(120).optional(), limits: limits.partial().optional() }).parse(await c.req.json());
+    const b = z
+      .object({ name: z.string().trim().min(1).max(120).optional(), limits: limits.partial().optional(), reason: z.string().max(280).optional() })
+      .parse(await c.req.json());
     const l = b.limits;
     const co = await cs.updateCompany(id(c), actor(c), {
       name: b.name,
+      reason: b.reason,
       limits: l && { perPaymentCap: l.per_payment_cap, dailyCap: l.daily_cap, cashBuffer: l.cash_buffer },
     });
     return c.json({ company: co });
@@ -185,6 +191,16 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
     return c.json({ payee: publicPayee(p) });
   });
 
+  /** Allow or block several payees at once. */
+  owner.post("/companies/:id/payees/status", async (c) => {
+    const b = z
+      .object({ payee_ids: z.array(z.string()).min(1).max(MAX_IMPORT_ROWS), status: z.enum(["unknown", "allowed", "blocked"]), acknowledge_name_mismatch: z.boolean().default(false) })
+      .parse(await c.req.json());
+    const out = [];
+    for (const pid of b.payee_ids) out.push(publicPayee(await cs.setPayeeStatus(id(c), actor(c), pid, b.status, b.acknowledge_name_mismatch)));
+    return c.json({ payees: out });
+  });
+
   owner.get("/companies/:id/bills", async (c) => c.json({ bills: await cs.bills(id(c)) }));
 
   owner.post("/companies/:id/bills", async (c) => {
@@ -205,12 +221,49 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
     return c.json({ bill }, 201);
   });
 
+  /**
+   * Many bills from a spreadsheet: send the CSV as text/csv, or JSON {"csv": "..."}.
+   * Every line is checked first; nothing is saved if any line is wrong.
+   */
+  owner.post("/companies/:id/bills/import", async (c) => {
+    const type = c.req.header("content-type") ?? "";
+    const text = type.includes("application/json")
+      ? z.object({ csv: z.string().max(200_000) }).parse(await c.req.json()).csv
+      : await c.req.text();
+    if (text.length > 200_000) throw new AppError(413, "too_large", "Up to 200 KB of CSV.");
+    const { rows, problems } = billsFromCsv(text);
+    if (problems.length) throw badRequest("Some lines are not valid", { problems });
+    const results = await cs.importBills(id(c), actor(c), rows);
+    return c.json({ imported: results.length, results }, 201);
+  });
+
+  /** Reopen a bill period the owner rejected, so the agent may pay or propose it again. */
+  owner.post("/companies/:id/bills/:billId/periods/:period/reopen", async (c) => {
+    const period = z.coerce.number().pipe(periodNo).parse(c.req.param("period"));
+    const b = z.object({ note: z.string().max(500).default("") }).parse(await c.req.json().catch(() => ({})));
+    return c.json(await cs.reopenPeriod(id(c), actor(c), c.req.param("billId"), period, b.note));
+  });
+
   owner.delete("/companies/:id/bills/:billId", async (c) => c.json({ bill: await cs.cancelBill(id(c), actor(c), c.req.param("billId")) }));
 
   owner.get("/companies/:id/due", async (c) => {
     const days = z.coerce.number().int().min(1).max(60).default(14).parse(c.req.query("days") ?? undefined);
     return c.json({ items: (await cs.due(id(c), days)).map(publicDueItem) });
   });
+
+  /** The next days of bills against today's balance, and the first day it would dip under the cash buffer. */
+  owner.get("/companies/:id/forecast", async (c) => {
+    const days = z.coerce.number().int().min(1).max(60).default(14).parse(c.req.query("days") ?? undefined);
+    const f = await cs.forecast(id(c), days);
+    const day = (d: (typeof f.days)[number]) => ({
+      date: d.date, out: d.out, balance_after: d.balanceAfter,
+      bills: d.bills.map((b) => ({ bill_id: b.billId, period: b.period, payee: b.payee, memo: b.memo, amount: b.amount, critical: b.critical, due_at: b.dueAt })),
+    });
+    return c.json({ balance: f.balance, cash_buffer: f.cashBuffer, days: f.days.map(day), shortfall: f.shortfall && day(f.shortfall) });
+  });
+
+  /** The "Get started" checklist. */
+  owner.get("/companies/:id/setup", async (c) => c.json(await cs.setup(id(c))));
 
   owner.get("/companies/:id/proposals", async (c) => {
     const status = z.enum(["open", "approved", "rejected", "closed"]).optional().parse(c.req.query("status") ?? undefined);
@@ -229,6 +282,21 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
 
   owner.get("/companies/:id/payments", async (c) => c.json({ payments: await cs.payments(id(c)) }));
   owner.get("/companies/:id/audit", async (c) => c.json({ entries: await cs.auditLog(id(c)) }));
+
+  // Spreadsheet exports for the accountant.
+  const csvFile = (c: Context<Env>, name: string, body: string) =>
+    c.body(body, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` });
+  owner.get("/companies/:id/exports/payments.csv", async (c) => {
+    const rows = await cs.payments(id(c), 10_000);
+    return csvFile(c, "payments.csv", toCsv(
+      ["date", "payee", "memo", "amount_naira", "status", "paid_by", "period", "reference", "failure_reason"],
+      rows.map((p) => [p.created_at, p.payee_name, p.memo, (p.amount / 100).toFixed(2), p.status, p.paid_by, p.period, p.reference, p.failure_reason ?? ""]),
+    ));
+  });
+  owner.get("/companies/:id/exports/audit.csv", async (c) => {
+    const rows = await cs.auditLog(id(c), 10_000);
+    return csvFile(c, "audit.csv", toCsv(["id", "at", "actor", "action", "detail"], rows.map((r) => [r.id, r.at, r.actor, r.action, r.detail])));
+  });
 
   owner.get("/companies/:id/agent-keys", async (c) => c.json({ keys: await cs.agentTokens(id(c)) }));
   owner.post("/companies/:id/agent-keys", async (c) => {

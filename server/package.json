@@ -15,7 +15,8 @@
     "migrate": "tsx src/db/migrate.ts",
     "seed:demo": "tsx src/demo/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "verify": "npm run typecheck && npm test && node -e \"console.log('VERIFY PASSED: typecheck and every test')\""
   },
   "license": "MIT",
   "dependencies": {

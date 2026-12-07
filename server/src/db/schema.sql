@@ -122,3 +122,11 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS audit_log_no_change ON audit_log;
 CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
+
+-- Alerts already sent (a key per situation), so a sweep never repeats itself.
+CREATE TABLE IF NOT EXISTS alerts_sent (
+  company_id           uuid NOT NULL REFERENCES companies(id),
+  key                  text NOT NULL,
+  sent_at              timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, key)
+);

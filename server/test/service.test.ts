@@ -166,7 +166,7 @@ test("pause stops the agent; blocking closes open proposals; cancelling a bill c
 
 test("an unusual amount for a known payee goes to the owner", async () => {
   const { co, isp, tok } = await studio();
-  const monthly = await cs.addBill(co.id, OWNER, { payeeId: isp.id, amount: NGN(25_000), firstDue: new Date("2026-10-10T00:00:00Z"), intervalMonths: 1 });
+  const monthly = await cs.addBill(co.id, OWNER, { payeeId: isp.id, amount: NGN(25_000), firstDue: new Date("2026-11-12T00:00:00Z"), intervalMonths: 1 });
   for (const period of [0, 1]) {
     await cs.agentPay(co.id, tok.id, monthly.id, period);
     clock += 61_000;

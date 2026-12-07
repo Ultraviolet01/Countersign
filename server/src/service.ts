@@ -147,8 +147,10 @@ export class Countersign {
     return c;
   }
 
-  async updateCompany(companyId: string, actor: Actor, patch: { name?: string; limits?: Partial<Limits> }) {
+  async updateCompany(companyId: string, actor: Actor, patch: { name?: string; limits?: Partial<Limits>; reason?: string }) {
     return this.db.tx(async (sql) => {
+      const [before] = await sql.query<Company>(`SELECT * FROM companies WHERE id = $1 FOR UPDATE`, [companyId]);
+      if (!before) throw notFound("Company");
       const [c] = await sql.query<Company>(
         `UPDATE companies SET
            name = COALESCE($2, name),
@@ -159,7 +161,12 @@ export class Countersign {
         [companyId, patch.name ?? null, patch.limits?.perPaymentCap ?? null, patch.limits?.dailyCap ?? null, patch.limits?.cashBuffer ?? null],
       );
       if (!c) throw notFound("Company");
-      await audit(sql, companyId, actor, "company_updated", patch);
+      // Old and new values side by side, so a raised limit is never a mystery later.
+      const changes: Record<string, { from: unknown; to: unknown }> = {};
+      for (const k of ["name", "per_payment_cap", "daily_cap", "cash_buffer"] as const) {
+        if (before[k] !== c[k]) changes[k] = { from: before[k], to: c[k] };
+      }
+      await audit(sql, companyId, actor, "company_updated", { changes, reason: patch.reason ?? "" });
       return c;
     });
   }
@@ -316,12 +323,16 @@ export class Countersign {
   // ============================================================== the rules
 
   private async policyInput(sql: Sql, company: Company, billId: string, period: number): Promise<{ input: PolicyInput; bill: Bill | null; payee: Payee | null }> {
+    if (!Number.isSafeInteger(period) || period < 0 || period > 1200) throw badRequest("Period must be a whole number from 0 to 1200");
     const [bill] = isUuid(billId) ? await sql.query<Bill>(`SELECT * FROM bills WHERE id = $1 AND company_id = $2`, [billId, company.id]) : [];
     const [payee] = bill ? await sql.query<Payee>(`SELECT * FROM payees WHERE id = $1`, [bill.payee_id]) : [];
     const now = this.now();
     const since = new Date(now.getTime() - 24 * 3600 * 1000);
     const [paidRow] = bill
       ? await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM payments WHERE bill_id = $1 AND period = $2 AND status IN ('pending','success')`, [bill.id, period])
+      : [{ n: 0 }];
+    const [rejRow] = bill
+      ? await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM proposals WHERE bill_id = $1 AND period = $2 AND status = 'rejected'`, [bill.id, period])
       : [{ n: 0 }];
     const [spend] = await sql.query<{ total: number; n: number }>(
       `SELECT COALESCE(sum(amount), 0)::bigint AS total, count(*)::int AS n FROM payments
@@ -346,6 +357,7 @@ export class Countersign {
         period,
         payee: payee ? { status: payee.status, nameCheck: payee.name_check } : null,
         alreadyPaid: (paidRow?.n ?? 0) > 0,
+        rejected: (rejRow?.n ?? 0) > 0,
         spentLast24h: Number(spend?.total ?? 0),
         paymentsLast24h: spend?.n ?? 0,
         recentAmountsToPayee: recent.map((r) => r.amount),
@@ -499,6 +511,23 @@ export class Countersign {
     });
   }
 
+  /**
+   * Reopen a bill period the owner rejected, so the agent may pay or propose
+   * it again. Only the owner can do this; until then the period stays closed.
+   */
+  async reopenPeriod(companyId: string, actor: Actor, billId: string, period: number, note = "") {
+    return this.db.tx(async (sql) => {
+      const rows = await sql.query<Proposal>(
+        `UPDATE proposals SET status = 'closed', decision_note = COALESCE(decision_note, '') || ' (reopened)'
+         WHERE company_id = $1 AND bill_id = $2 AND period = $3 AND status = 'rejected' RETURNING *`,
+        [companyId, isUuid(billId) ? billId : null, period],
+      );
+      if (rows.length === 0) throw notFound("Rejected bill period");
+      await audit(sql, companyId, actor, "period_reopened", { billId, period, note });
+      return { billId, period, reopened: rows.length };
+    });
+  }
+
   async proposals(companyId: string, status?: Proposal["status"]) {
     return this.db.query<Proposal & { amount: number; payee_name: string; memo: string; resolved_name: string | null; name_check: NameCheck }>(
       `SELECT pr.*, b.amount, b.memo, p.display_name AS payee_name, p.resolved_name, p.name_check
@@ -611,6 +640,12 @@ export class Countersign {
     const token = "cs_agent_" + randomBytes(24).toString("base64url");
     const expiresAt = new Date(this.now().getTime() + days * 24 * 3600 * 1000);
     return this.db.tx(async (sql) => {
+      // One agent per company: hiring a new key fires the old ones in the same transaction.
+      const fired = await sql.query<{ id: string }>(
+        `UPDATE agent_tokens SET revoked_at = $2 WHERE company_id = $1 AND revoked_at IS NULL RETURNING id`,
+        [companyId, this.now()],
+      );
+      for (const f of fired) await audit(sql, companyId, actor, "agent_fired", { tokenId: f.id, why: "replaced by a new key" });
       const [row] = await sql.query<{ id: string }>(
         `INSERT INTO agent_tokens (company_id, token_hash, label, expires_at) VALUES ($1, $2, $3, $4) RETURNING id`,
         [companyId, sha256(token), label, expiresAt],
@@ -622,7 +657,7 @@ export class Countersign {
 
   async revokeAgentToken(companyId: string, actor: Actor, tokenId: string) {
     return this.db.tx(async (sql) => {
-      const rows = await sql.query(`UPDATE agent_tokens SET revoked_at = now() WHERE id = $1 AND company_id = $2 AND revoked_at IS NULL RETURNING id`, [tokenId, companyId]);
+      const rows = await sql.query(`UPDATE agent_tokens SET revoked_at = $3 WHERE id = $1 AND company_id = $2 AND revoked_at IS NULL RETURNING id`, [isUuid(tokenId) ? tokenId : null, companyId, this.now()]);
       if (rows.length === 0) throw notFound("Agent key");
       await audit(sql, companyId, actor, "agent_fired", { tokenId });
     });
@@ -639,6 +674,156 @@ export class Countersign {
       [sha256(token), this.now()],
     );
     return row ? { companyId: row.company_id, tokenId: row.id } : null;
+  }
+
+  // ============================================================ look-ahead
+
+  /**
+   * The next `days` days of bills against today's balance: what leaves each
+   * day and what is left, and the first day the balance would dip under the
+   * cash buffer. Overdue bills count on day one. Rejected periods do not count.
+   */
+  async forecast(companyId: string, days = 14): Promise<Forecast> {
+    const company = await this.company(companyId);
+    const items = (await this.due(companyId, days)).filter((it) => it.decision.outcome !== "refuse" || it.decision.reason === "not_due_yet");
+    const balance = await this.provider.getBalance();
+    const today = startOfUtcDay(this.now());
+    const out: ForecastDay[] = [];
+    let running = balance;
+    for (let d = 0; d <= days; d++) {
+      const dayStart = today.getTime() + d * DAY_MS;
+      const dayEnd = dayStart + DAY_MS;
+      const bills = items
+        .filter((it) => (d === 0 ? it.dueAt.getTime() < dayEnd : it.dueAt.getTime() >= dayStart && it.dueAt.getTime() < dayEnd))
+        .map((it) => ({
+          billId: it.bill.id, period: it.period, payee: it.payee.display_name, memo: it.bill.memo, amount: it.bill.amount, critical: it.bill.critical, dueAt: it.dueAt,
+        }));
+      const spent = bills.reduce((a, b) => a + b.amount, 0);
+      running -= spent;
+      out.push({ date: new Date(dayStart).toISOString().slice(0, 10), out: spent, balanceAfter: running, bills });
+    }
+    const shortfall = out.find((d) => d.bills.length > 0 && d.balanceAfter < company.cash_buffer) ?? null;
+    return { balance, cashBuffer: company.cash_buffer, days: out, shortfall };
+  }
+
+  /** The "Get started" list: what the owner still has to do before the agent can work. */
+  async setup(companyId: string) {
+    const c = await this.company(companyId);
+    const [n] = await this.db.query<{ payees: number; bills: number; keys: number; paid: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM payees WHERE company_id = $1) AS payees,
+         (SELECT count(*)::int FROM bills WHERE company_id = $1 AND active) AS bills,
+         (SELECT count(*)::int FROM agent_tokens WHERE company_id = $1 AND revoked_at IS NULL AND expires_at > $2) AS keys,
+         (SELECT count(*)::int FROM payments WHERE company_id = $1 AND status = 'success') AS paid`,
+      [companyId, this.now()],
+    );
+    const steps = [
+      { key: "limits", label: "Set your limits: per payment, per day and a cash buffer", done: c.per_payment_cap > 0 && c.daily_cap > 0 },
+      { key: "payee", label: "Add a payee (the bank's name is checked)", done: (n?.payees ?? 0) > 0 },
+      { key: "bill", label: "List a bill, or read one from an invoice", done: (n?.bills ?? 0) > 0 },
+      { key: "agent", label: "Hire the agent: create an agent key", done: (n?.keys ?? 0) > 0 },
+      { key: "telegram", label: "Link Telegram to countersign from your phone", done: Boolean(c.telegram_chat_id) },
+      { key: "first_payment", label: "First bill paid", done: (n?.paid ?? 0) > 0 },
+    ];
+    return { steps, done: steps.filter((x) => x.done).length, total: steps.length };
+  }
+
+  // ================================================================ import
+
+  /**
+   * Many bills at once (a spreadsheet's worth). Every row is checked before
+   * anything is saved. A payee not on file is added with its bank name
+   * checked, but as not yet approved: its first payment needs the owner.
+   */
+  async importBills(companyId: string, actor: Actor, rows: BillImportRow[]) {
+    if (rows.length === 0) throw badRequest("No bills to import");
+    if (rows.length > MAX_IMPORT_ROWS) throw badRequest(`At most ${MAX_IMPORT_ROWS} bills at once`);
+    const problems: string[] = [];
+    rows.forEach((r, i) => {
+      const n = i + 1;
+      if (!r.payeeName.trim()) problems.push(`Row ${n}: payee name is missing`);
+      if (!/^\d{10}$/.test(r.accountNumber.trim())) problems.push(`Row ${n}: account number must be 10 digits`);
+      if (!/^\d{3,6}$/.test(r.bankCode.trim())) problems.push(`Row ${n}: bank code must be 3 to 6 digits`);
+      if (!Number.isInteger(r.amount) || r.amount <= 0) problems.push(`Row ${n}: amount must be positive`);
+      if (Number.isNaN(r.firstDue.getTime())) problems.push(`Row ${n}: due date is not a date`);
+      if (![0, 1, 3, 6, 12].includes(r.intervalMonths)) problems.push(`Row ${n}: repeat must be 0, 1, 3, 6 or 12 months`);
+    });
+    if (problems.length) throw badRequest("Some rows are not valid", { problems });
+
+    const results: { row: number; billId: string; payeeId: string; newPayee: boolean; warnings: PayeeWarning[] }[] = [];
+    for (const [i, r] of rows.entries()) {
+      const [existing] = await this.db.query<Payee>(
+        `SELECT * FROM payees WHERE company_id = $1 AND bank_code = $2 AND account_number = $3`,
+        [companyId, r.bankCode.trim(), r.accountNumber.trim()],
+      );
+      let payee = existing;
+      let warnings: PayeeWarning[] = [];
+      if (!payee) {
+        const added = await this.addPayee(companyId, actor, { displayName: r.payeeName, bankCode: r.bankCode, accountNumber: r.accountNumber, status: "unknown" });
+        payee = added.payee;
+        warnings = added.warnings;
+      }
+      const bill = await this.addBill(companyId, actor, {
+        payeeId: payee.id, amount: r.amount, firstDue: r.firstDue, intervalMonths: r.intervalMonths, periods: r.periods, memo: r.memo, critical: r.critical, source: "import",
+      });
+      results.push({ row: i + 1, billId: bill.id, payeeId: payee.id, newPayee: !existing, warnings });
+    }
+    await audit(this.db, companyId, actor, "bills_imported", { count: results.length, newPayees: results.filter((r) => r.newPayee).length });
+    return results;
+  }
+
+  // ================================================================ alerts
+
+  /**
+   * Things the owner should hear about before they bite: an agent key about to
+   * expire (or expired, so nothing is being paid), and a shortfall in the next
+   * 14 days. Each is sent once; run it as often as you like.
+   */
+  async sweepAlerts(): Promise<number> {
+    const now = this.now();
+    const companies = await this.db.query<Company>(`SELECT * FROM companies WHERE telegram_chat_id IS NOT NULL`);
+    let sent = 0;
+    for (const c of companies) {
+      const events: [string, NotifyEvent][] = [];
+      const keys = await this.db.query<{ id: string; label: string; expires_at: Date }>(
+        `SELECT id, label, expires_at FROM agent_tokens WHERE company_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`,
+        [c.id],
+      );
+      const active = keys.filter((k) => k.expires_at > now);
+      for (const k of active) {
+        if (k.expires_at.getTime() - now.getTime() <= 3 * DAY_MS) {
+          events.push([`key_expiring:${k.id}`, { type: "agent_key_expiring", tokenId: k.id, label: k.label, expiresAt: k.expires_at }]);
+        }
+      }
+      const lapsed = keys.find((k) => k.expires_at <= now);
+      if (active.length === 0 && lapsed) {
+        events.push([`key_expired:${lapsed.id}`, { type: "agent_key_expired", tokenId: lapsed.id, label: lapsed.label, expiresAt: lapsed.expires_at }]);
+      }
+      if (!c.paused) {
+        const f = await this.forecast(c.id, 14);
+        if (f.shortfall) {
+          events.push([
+            `shortfall:${f.shortfall.date}:${f.shortfall.balanceAfter}`,
+            { type: "shortfall", date: f.shortfall.date, balanceAfter: f.shortfall.balanceAfter, cashBuffer: f.cashBuffer, bills: f.shortfall.bills },
+          ]);
+        }
+      }
+      for (const [key, ev] of events) {
+        const [fresh] = await this.db.query(
+          `INSERT INTO alerts_sent (company_id, key, sent_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING key`,
+          [c.id, key, now],
+        );
+        if (!fresh) continue;
+        try {
+          await this.notify(c.id, ev);
+          sent++;
+        } catch {
+          // Not delivered: forget it so the next sweep tries again.
+          await this.db.query(`DELETE FROM alerts_sent WHERE company_id = $1 AND key = $2`, [c.id, key]);
+        }
+      }
+    }
+    return sent;
   }
 
   // ============================================================= telegram
@@ -670,7 +855,53 @@ export class Countersign {
   }
 }
 
-export type NotifyEvent = { type: "proposal"; proposalId: string } | { type: "payment_failed"; paymentId: string };
+export type NotifyEvent =
+  | { type: "proposal"; proposalId: string }
+  | { type: "payment_failed"; paymentId: string }
+  | { type: "agent_key_expiring"; tokenId: string; label: string; expiresAt: Date }
+  | { type: "agent_key_expired"; tokenId: string; label: string; expiresAt: Date }
+  | { type: "shortfall"; date: string; balanceAfter: number; cashBuffer: number; bills: ForecastBill[] };
+
+export interface ForecastBill {
+  billId: string;
+  period: number;
+  payee: string;
+  memo: string;
+  amount: number;
+  critical: boolean;
+  dueAt: Date;
+}
+
+export interface ForecastDay {
+  date: string; // YYYY-MM-DD, UTC
+  out: number; // kobo leaving that day
+  balanceAfter: number;
+  bills: ForecastBill[];
+}
+
+export interface Forecast {
+  balance: number;
+  cashBuffer: number;
+  days: ForecastDay[];
+  /** The first day the balance would go under the cash buffer, if any. */
+  shortfall: ForecastDay | null;
+}
+
+export interface BillImportRow {
+  payeeName: string;
+  bankCode: string;
+  accountNumber: string;
+  amount: number; // kobo
+  firstDue: Date;
+  intervalMonths: number;
+  periods: number | null;
+  memo: string;
+  critical: boolean;
+}
+
+/** At most this many bills in one import, like a page of a spreadsheet. */
+export const MAX_IMPORT_ROWS = 50;
+const DAY_MS = 24 * 3600 * 1000;
 
 // -------------------------------------------------------------- helpers
 
@@ -710,6 +941,8 @@ const toAccount = (p: Payee) => ({
   resolvedName: p.resolved_name,
   recipientRef: p.recipient_ref,
 });
+
+const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 export const maskAccount = (n: string) => "******" + n.slice(-4);
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);

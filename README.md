@@ -16,7 +16,10 @@ Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments t
 - **Unusual amounts.** A bill more than 25% above what that payee usually gets goes to the owner.
 - **Invoice in, draft bill out.** A photo or PDF of an invoice becomes a draft bill (vendor, amount, due date, bank, account), with warning signs listed and nothing saved until the owner checks it.
 - **A second look that can only say "wait".** Before paying alone, the agent checks the bill's text for instructions aimed at software, then asks Claude for a quick review. Either can turn a payment into a request for the owner. Neither can release a payment the rules hold back.
-- **Countersign on Telegram.** Alerts with **Countersign**, **Reject** and **Reject and block payee**. Countersigning asks once more before money moves.
+- **Countersign on Telegram.** Alerts with **Countersign**, **Reject** and **Reject and block payee**. Countersigning asks once more before money moves. `/pause` stops the agent from your phone; unpausing is done only in the app.
+- **No means no.** A bill period the owner rejects stays closed until the owner reopens it, so the agent can't ask again every round. A bill more than 30 days overdue also goes to the owner.
+- **Looks ahead.** A 14-day forecast of bills against the balance, and a Telegram warning before money runs short or the agent's key ends.
+- **Spreadsheets in and out.** Import up to 50 bills from a CSV, with every line checked before anything is saved. Export payments and the audit log as CSV for the accountant.
 - **A record that can't be edited.** Every decision, payment and rule change goes in an append-only audit log. The database refuses to change or delete its rows.
 
 ## How it fits together
@@ -51,8 +54,9 @@ Agent (separate process, agent key) ──► /v1/agent API: due, pay, propose
 1. **The agent never holds money keys.** It has an agent key for `/v1/agent` (stored only as a hash), which can read due bills, pay a listed bill period, or propose one. That's all.
 2. **Every payment re-runs the rules on the server,** whatever the agent decided. It runs inside a transaction with the company's row locked, so two agent runs can't both squeeze under the daily limit.
 3. **A bill period can be paid once.** A unique index in the database enforces it. Only a failed or reversed transfer frees the period again.
-4. **The owner's countersignature lifts the limits but never pays a blocked payee,** a cancelled bill, an already-paid period, or more than the balance.
-5. **Transfers are idempotent.** Each payment has its own reference, so a retry can't pay twice. A transfer whose outcome is unknown stays pending until the provider is asked.
+4. **One agent key at a time.** Hiring a new key revokes the old one in the same step, and keys expire.
+5. **The owner's countersignature lifts the limits but never pays a blocked payee,** a cancelled bill, an already-paid period, or more than the balance.
+6. **Transfers are idempotent.** Each payment has its own reference, so a retry can't pay twice. A transfer whose outcome is unknown stays pending until the provider is asked.
 
 ## Run it
 
@@ -61,7 +65,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm test                          # 41 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 71 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
@@ -105,11 +109,17 @@ The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access t
 | PATCH | `/v1/companies/:id/payees/:payeeId` | Allow or block; acknowledge a name mismatch |
 | GET, POST | `/v1/companies/:id/bills` | List or add bills |
 | DELETE | `/v1/companies/:id/bills/:billId` | Cancel a bill |
+| POST | `/v1/companies/:id/payees/status` | Allow or block several payees at once |
+| POST | `/v1/companies/:id/bills/import` | CSV (`text/csv`, or JSON `{"csv": "..."}`): up to 50 bills, all checked first |
+| POST | `/v1/companies/:id/bills/:billId/periods/:period/reopen` | Reopen a bill period you rejected |
 | GET | `/v1/companies/:id/due?days=14` | Unpaid bills due, each with the rules' decision |
+| GET | `/v1/companies/:id/forecast?days=14` | Bills day by day against the balance, and the first day under the cash buffer |
+| GET | `/v1/companies/:id/setup` | The "Get started" checklist |
 | GET | `/v1/companies/:id/proposals?status=open` | Waiting for the owner |
 | POST | `/v1/companies/:id/proposals/:pid/approve` | Countersign |
 | POST | `/v1/companies/:id/proposals/:pid/reject` | Reject (`block_payee: true` to block too) |
 | GET | `/v1/companies/:id/payments`, `/audit` | History |
+| GET | `/v1/companies/:id/exports/payments.csv`, `/exports/audit.csv` | The same, as spreadsheets |
 | GET, POST, DELETE | `/v1/companies/:id/agent-keys` | Hire or fire the agent |
 | POST | `/v1/companies/:id/telegram-link` | One-time code for `/link` in the bot |
 | POST | `/v1/companies/:id/invoices/read` | Multipart `file`: an invoice becomes a draft bill |
@@ -118,6 +128,20 @@ The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access t
 The agent API is `/v1/agent/me`, `/v1/agent/due`, `/v1/agent/check`, `/v1/agent/pay` and `/v1/agent/propose`, with `Authorization: Bearer cs_agent_...`.
 
 Payout webhooks go to `POST /v1/webhooks/payouts`.
+
+CSV columns for the import (header row, any order): `payee`, `bank` (code or name), `account_number`, `amount` (naira), `due` (YYYY-MM-DD), and optionally `repeat` (none, monthly, quarterly, half-yearly, yearly), `periods`, `memo`, `critical` (yes or no).
+
+Telegram commands: `/pending`, `/due`, `/forecast`, `/balance`, `/pause`, and `/link CODE` to connect a chat.
+
+## Checked
+
+`npm run verify` in `server/` runs the typecheck and every test, and CI runs it on each push. Among the tests:
+
+- **Attacks with a stolen agent key** ([`attacks.test.ts`](server/test/attacks.test.ts)). Fifteen groups of attacks through the real HTTP API, all refused. Afterwards only the payments the rules allowed have left the account.
+- **Randomised checks** ([`fuzz.test.ts`](server/test/fuzz.test.ts)). Over 3,000 random cases: whenever the rules say "pay", every limit holds, and making any setting stricter never turns a "no" into a "pay".
+- **The injection guard.** Instructions disguised with lookalike letters, fullwidth text, leetspeak, dotted spelling or a phrase split across two fields are caught, and ordinary bills pass.
+
+Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Known limits
 

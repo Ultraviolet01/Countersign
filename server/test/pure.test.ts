@@ -61,6 +61,7 @@ const base = (over: Partial<PolicyInput> = {}): PolicyInput => ({
   period: 0,
   payee: { status: "allowed", nameCheck: "match" },
   alreadyPaid: false,
+  rejected: false,
   spentLast24h: 0,
   paymentsLast24h: 0,
   recentAmountsToPayee: [],

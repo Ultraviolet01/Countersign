@@ -14,12 +14,14 @@ export type Reason =
   | "bill_cancelled"
   | "bad_period"
   | "already_paid"
+  | "owner_rejected"
   | "not_due_yet"
   | "payee_blocked"
   | "paused"
   // needs_owner: the agent may only ask the owner to countersign
   | "new_payee"
   | "name_mismatch"
+  | "long_overdue"
   | "over_per_payment_cap"
   | "over_daily_cap"
   | "too_many_payments"
@@ -43,6 +45,7 @@ export interface PolicyInput {
   period: number;
   payee: { status: "unknown" | "allowed" | "blocked"; nameCheck: "match" | "mismatch" | "acknowledged" | "unavailable" } | null;
   alreadyPaid: boolean; // a pending or successful payment exists for this bill period
+  rejected: boolean; // the owner rejected this bill period and has not reopened it
   spentLast24h: number; // what the agent paid alone, pending or successful, kobo
   paymentsLast24h: number;
   recentAmountsToPayee: number[]; // last successful payments to this payee, newest first
@@ -59,6 +62,8 @@ export interface Decision {
 export const MAX_AGENT_PAYMENTS_PER_DAY = 32;
 /** A bill more than this far above the payee's usual amount needs the owner. */
 export const UNUSUAL_AMOUNT_RATIO = 1.25;
+/** A period more than this far past its due date is paid only with the owner's countersignature. */
+export const CATCH_UP_MS = 30 * 24 * 3600 * 1000;
 
 const naira = (kobo: number) =>
   "₦" + (kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 });
@@ -78,12 +83,16 @@ export function decide(i: PolicyInput): Decision {
     return refuse("not_due_yet", `Not due until ${due.toISOString().slice(0, 10)}.`);
   }
   if (payee.status === "blocked") return refuse("payee_blocked", "The owner blocked this payee.");
+  if (i.rejected) return refuse("owner_rejected", "The owner rejected this bill period. Only the owner can reopen it.");
 
   // A stranger's name on the account is the louder warning, so it comes first.
   if (payee.nameCheck === "mismatch") {
     return owner("name_mismatch", "The bank's name for this account does not match the payee.");
   }
   if (payee.status !== "allowed") return owner("new_payee", "The owner has not approved this payee yet.");
+  if (i.now.getTime() - due.getTime() > CATCH_UP_MS) {
+    return owner("long_overdue", `Due on ${due.toISOString().slice(0, 10)}, over 30 days ago. An old bill is paid only with the owner's say-so.`);
+  }
   if (bill.amount > i.limits.perPaymentCap) {
     return owner("over_per_payment_cap", `${naira(bill.amount)} is over the ${naira(i.limits.perPaymentCap)} per-payment limit.`);
   }

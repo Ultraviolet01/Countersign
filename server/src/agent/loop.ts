@@ -82,7 +82,7 @@ export async function runRound(api: AgentApi, opts: AgentOptions = {}): Promise<
       }
 
       // The rules allow it. Look once more before paying alone.
-      const guard = injectionGuard(`${it.payee.name}\n${it.memo}`);
+      const guard = injectionGuard(it.payee.name, it.memo, it.payee.bank_name_on_account);
       if (guard) {
         await api.propose(it.bill_id, it.period, guard);
         out.proposed.push(`${label}: ${guard}`);
