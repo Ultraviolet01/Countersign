@@ -48,6 +48,7 @@ Agent (separate process, agent key) ──► /v1/agent API: due, pay, propose
 | Invoice reader | [`server/src/invoices.ts`](server/src/invoices.ts) |
 | Telegram bot | [`server/src/telegram/bot.ts`](server/src/telegram/bot.ts) |
 | Database schema | [`server/src/db/schema.sql`](server/src/db/schema.sql) |
+| Web app: landing page and owner dashboard | [`web/src/`](web/src/) |
 
 ### Why the agent can't go past the line
 
@@ -65,7 +66,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 73 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 74 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
@@ -87,6 +88,29 @@ For a real setup, copy `server/.env.example` to `server/.env` and fill in:
 - a payout provider (see the next section)
 
 The agent runs as its own process (`npm run agent`) and needs only `COUNTERSIGN_API_URL` and `COUNTERSIGN_AGENT_KEY`.
+
+### The web app
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173, talks to the API on :8787 through Vite's proxy
+```
+
+With no `VITE_SUPABASE_URL` set, the app runs in demo mode: "Open the demo" signs in as `dev:demo-owner` (the API must have `ALLOW_DEV_AUTH=1`). With Supabase set, owners sign in with an emailed link. `npm run build` writes a static site to `web/dist/`; set `VITE_API_URL` if the API lives on another host. Other settings are in [`web/.env.example`](web/.env.example).
+
+![Overview](docs/screenshots/overview.png)
+
+More: [landing](docs/screenshots/landing.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
+
+| Page | What's on it |
+|---|---|
+| Landing (`#/`) | What Countersign does, how it works, and what the agent's key can and can't call |
+| Overview | Payout balance with the next 14 days of bills against the cash buffer, what needs you, the agent's 24-hour spend, recent decisions, upcoming payments, active rules |
+| Approvals | Each payment waiting for you: the transfer, why it waits, every rule check, and Countersign / Reject / Reject and block payee |
+| Activity | Everything that happened, with who decided and the rule checked; filters, and Export to Excel |
+| Rules | Limits (changes need a reason and are logged), payees with their bank-name checks, rotating the agent key, pausing, linking Telegram |
+| Bills | Every listed bill, its next payments and the balance after each, shortfall warnings, and New bill (typed in, read from an invoice, or imported from Excel) |
 
 ### With Docker
 
@@ -162,7 +186,7 @@ Amounts are real numbers formatted in naira, dates are real dates, and text from
 
 ## Checked
 
-`npm run verify` in `server/` runs the typecheck and every test, and CI runs it on each push. Among the tests:
+`npm run verify` in `server/` runs the typecheck and every test. CI runs it on each push, builds the web app, and builds and starts the Docker image. Among the tests:
 
 - **Attacks with a stolen agent key** ([`attacks.test.ts`](server/test/attacks.test.ts)). Fifteen groups of attacks through the real HTTP API, all refused. Afterwards only the payments the rules allowed have left the account.
 - **Randomised checks** ([`fuzz.test.ts`](server/test/fuzz.test.ts)). Over 3,000 random cases: whenever the rules say "pay", every limit holds, and making any setting stricter never turns a "no" into a "pay".
@@ -178,7 +202,7 @@ Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Built with
 
-TypeScript, Node.js, [Hono](https://hono.dev), [Zod](https://zod.dev), [node-postgres](https://node-postgres.com), [PGlite](https://pglite.dev) for tests, [jose](https://github.com/panva/jose), [ExcelJS](https://github.com/exceljs/exceljs) for the Excel report and import, the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (Claude for invoice reading and payment review), the Telegram Bot API, and the Paystack and Flutterwave transfer APIs. Claude Code helped write the code.
+TypeScript, Node.js, [React](https://react.dev) and [Vite](https://vitejs.dev) for the web app, [Hono](https://hono.dev), [Zod](https://zod.dev), [node-postgres](https://node-postgres.com), [PGlite](https://pglite.dev) for tests, [jose](https://github.com/panva/jose), [ExcelJS](https://github.com/exceljs/exceljs) for the Excel report and import, the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (Claude for invoice reading and payment review), the Telegram Bot API, and the Paystack and Flutterwave transfer APIs. Claude Code helped write the code.
 
 ## License
 

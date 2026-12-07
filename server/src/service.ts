@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Db, Sql } from "./db/index.ts";
 import { AppError, PolicyRefusal, badRequest, conflict, isUniqueViolation, notFound } from "./errors.ts";
 import { looksAlike, namesMatch } from "./names.ts";
-import { decide, naira, type Decision, type Limits, type PolicyInput } from "./policy.ts";
+import { checks, decide, naira, type Decision, type Limits, type PolicyInput } from "./policy.ts";
 import { TransferRejected, type Provider, type TransferStatus } from "./providers/types.ts";
 import type { ReportData } from "./report.ts";
 import { dueAt, periodsBetween, type Schedule } from "./schedule.ts";
@@ -367,6 +367,13 @@ export class Countersign {
     };
   }
 
+  /** Every rule for a bill period, one by one, with the overall decision. Changes nothing. */
+  async checkList(companyId: string, billId: string, period: number) {
+    const company = await this.company(companyId);
+    const { input } = await this.policyInput(this.db, company, billId, period);
+    return { decision: decide(input), checks: checks(input) };
+  }
+
   /** What would happen if the agent paid this bill period now. Changes nothing. */
   async check(companyId: string, billId: string, period: number): Promise<Decision> {
     const company = await this.company(companyId);
@@ -530,8 +537,9 @@ export class Countersign {
   }
 
   async proposals(companyId: string, status?: Proposal["status"]) {
-    return this.db.query<Proposal & { amount: number; payee_name: string; memo: string; resolved_name: string | null; name_check: NameCheck }>(
-      `SELECT pr.*, b.amount, b.memo, p.display_name AS payee_name, p.resolved_name, p.name_check
+    return this.db.query<Proposal & { amount: number; payee_name: string; memo: string; critical: boolean; payee_id: string; bank_code: string; account_masked: string; resolved_name: string | null; name_check: NameCheck }>(
+      `SELECT pr.*, b.amount, b.memo, b.critical, p.id AS payee_id, p.display_name AS payee_name, p.resolved_name, p.name_check, p.bank_code,
+              '******' || right(p.account_number, 4) AS account_masked
        FROM proposals pr JOIN bills b ON b.id = pr.bill_id JOIN payees p ON p.id = b.payee_id
        WHERE pr.company_id = $1 AND ($2::text IS NULL OR pr.status = $2) ORDER BY pr.created_at DESC`,
       [companyId, status ?? null],
@@ -665,7 +673,7 @@ export class Countersign {
   }
 
   async agentTokens(companyId: string) {
-    return this.db.query(`SELECT id, label, expires_at, revoked_at, created_at FROM agent_tokens WHERE company_id = $1 ORDER BY created_at DESC`, [companyId]);
+    return this.db.query(`SELECT id, label, expires_at, revoked_at, last_used_at, created_at FROM agent_tokens WHERE company_id = $1 ORDER BY created_at DESC`, [companyId]);
   }
 
   async authenticateAgent(token: string): Promise<{ companyId: string; tokenId: string } | null> {
@@ -674,7 +682,10 @@ export class Countersign {
       `SELECT id, company_id FROM agent_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
       [sha256(token), this.now()],
     );
-    return row ? { companyId: row.company_id, tokenId: row.id } : null;
+    if (!row) return null;
+    // When the agent last checked in, for the app's "agent is running" panel.
+    await this.db.query(`UPDATE agent_tokens SET last_used_at = $2 WHERE id = $1`, [row.id, this.now()]);
+    return { companyId: row.company_id, tokenId: row.id };
   }
 
   // ============================================================ look-ahead

@@ -4,7 +4,7 @@ import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
 import { NIGERIAN_BANKS } from "./banks.ts";
 import { billsFromTable, parseCsv, tableFromXlsx } from "./bill-import.ts";
-import { buildReport, toXlsx } from "./report.ts";
+import { buildReport, describe, lookups, toXlsx, who } from "./report.ts";
 import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
 import { Countersign, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
@@ -325,6 +325,37 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
       bills: d.bills.map((b) => ({ bill_id: b.billId, period: b.period, payee: b.payee, memo: b.memo, amount: b.amount, critical: b.critical, due_at: b.dueAt })),
     });
     return c.json({ balance: f.balance, cash_buffer: f.cashBuffer, days: f.days.map(day), shortfall: f.shortfall && day(f.shortfall) });
+  });
+
+  /** Every rule for one bill period, one by one, as the Approvals screen shows them. */
+  owner.get("/companies/:id/bills/:billId/periods/:period/checks", async (c) => {
+    const period = z.coerce.number().pipe(periodNo).parse(c.req.param("period"));
+    return c.json(await cs.checkList(id(c), c.req.param("billId"), period));
+  });
+
+  /**
+   * The audit log in words: what happened, the rule checked, who decided.
+   * ?period=month|lastmonth|30d|all or ?from=&to=, like the report.
+   */
+  owner.get("/companies/:id/activity", async (c) => {
+    const range = reportRange(c.req.query("period") ?? "30d", c.req.query("from"), c.req.query("to"), cs.now());
+    const [payees, bills, entries] = await Promise.all([cs.payees(id(c)), cs.bills(id(c)), cs.auditLog(id(c), 5000)]);
+    const look = lookups(payees, bills);
+    const from = range.from?.getTime() ?? -Infinity;
+    const to = range.to?.getTime() ?? Infinity;
+    const items = [];
+    for (const e of entries) {
+      if (e.at.getTime() < from || e.at.getTime() > to) continue;
+      const d = describe(e, look);
+      if (!d) continue;
+      const detail = (e.detail ?? {}) as Record<string, unknown>;
+      items.push({
+        id: e.id, at: e.at, action: e.action, type: d.type, what: d.what, amount: d.amount, outcome: d.outcome,
+        decided_by: who(e.actor), rule: d.rule, explanation: d.explanation, reference: d.ref,
+        proposal_id: (detail.proposalId as string | undefined) ?? null,
+      });
+    }
+    return c.json({ items });
   });
 
   /** The "Get started" checklist. */

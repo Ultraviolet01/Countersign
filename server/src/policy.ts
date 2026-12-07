@@ -122,3 +122,66 @@ export function decide(i: PolicyInput): Decision {
 }
 
 export { naira };
+
+export interface Check {
+  key: string;
+  label: string;
+  /** pass: fine for the agent alone; owner: only you can let it through; refuse: nobody can pay it now. */
+  result: "pass" | "owner" | "refuse";
+  detail: string;
+}
+
+/**
+ * Every rule, one by one, for the Approvals screen: what passed and what
+ * needs the owner. `decide` stops at the first problem; this lists them all.
+ */
+export function checks(i: PolicyInput): Check[] {
+  const out: Check[] = [];
+  const add = (key: string, label: string, result: Check["result"], detail: string) => out.push({ key, label, result, detail });
+  const { bill, payee } = i;
+  add("paused", "Payments running", i.paused ? "refuse" : "pass", i.paused ? "You paused all payments" : "Not paused");
+  if (!bill || !payee) {
+    add("listed", "A bill you listed", "refuse", "No such bill");
+    return out;
+  }
+  add("listed", "A bill you listed", bill.active ? "pass" : "refuse", bill.active ? "Listed by you" : "You cancelled it");
+  add("paid", "Not paid already", i.alreadyPaid ? "refuse" : "pass", i.alreadyPaid ? "This period is paid or being paid" : "Not paid yet");
+  if (i.rejected) add("rejected", "Not rejected", "refuse", "You rejected this period");
+  add("blocked", "Payee not blocked", payee.status === "blocked" ? "refuse" : "pass", payee.status === "blocked" ? "You blocked this payee" : "Not blocked");
+  if (isValidPeriod(bill, i.period)) {
+    const due = dueAt(bill, i.period).getTime();
+    const early = i.now.getTime() + EARLY_WINDOW_MS < due;
+    const stale = i.now.getTime() - due > CATCH_UP_MS;
+    add("due", "Due now", early ? "refuse" : stale ? "owner" : "pass", early ? `Not due until ${new Date(due).toISOString().slice(0, 10)}` : stale ? "Over 30 days overdue" : `Due ${new Date(due).toISOString().slice(0, 10)}`);
+  }
+  add("approved", "Payee approved", payee.status === "allowed" ? "pass" : payee.status === "blocked" ? "refuse" : "owner", payee.status === "allowed" ? "On your approved list" : "Not approved yet");
+  const nameOk = payee.nameCheck === "match" || payee.nameCheck === "acknowledged";
+  add(
+    "name",
+    "Bank's name matches",
+    payee.nameCheck === "mismatch" ? "owner" : "pass",
+    payee.nameCheck === "mismatch" ? "The bank has another name on this account" : nameOk ? (payee.nameCheck === "match" ? "Matches the payee" : "Different, accepted by you") : "The bank gave no name",
+  );
+  const over = bill.amount > i.limits.perPaymentCap;
+  add("per_payment", `Under the ${naira(i.limits.perPaymentCap)} per-payment limit`, over ? "owner" : "pass", over ? `${naira(bill.amount)} is over it` : `${naira(bill.amount)}`);
+  const daily = i.spentLast24h + bill.amount > i.limits.dailyCap;
+  add("daily", `Inside the ${naira(i.limits.dailyCap)} 24-hour limit`, daily ? "owner" : "pass", `${naira(i.spentLast24h)} paid by the agent in 24 hours`);
+  if (i.paymentsLast24h >= MAX_AGENT_PAYMENTS_PER_DAY) add("count", `Under ${MAX_AGENT_PAYMENTS_PER_DAY} payments a day`, "owner", `${i.paymentsLast24h} in 24 hours`);
+  const usual = i.recentAmountsToPayee.slice(0, 3);
+  if (usual.length) {
+    const avg = usual.reduce((a, b) => a + b, 0) / usual.length;
+    const spike = bill.amount > avg * UNUSUAL_AMOUNT_RATIO;
+    add("usual", "Usual amount for this payee", spike ? "owner" : "pass", `Usually ${naira(Math.round(avg))}`);
+  } else {
+    add("usual", "Usual amount for this payee", "pass", "First payment to this payee");
+  }
+  const short = i.balance < bill.amount;
+  const under = i.balance - bill.amount < i.limits.cashBuffer;
+  add(
+    "buffer",
+    `Keeps the ${naira(i.limits.cashBuffer)} cash buffer`,
+    short || under ? "owner" : "pass",
+    short ? `Balance ${naira(i.balance)} is not enough` : `Leaves ${naira(i.balance - bill.amount)}`,
+  );
+  return out;
+}

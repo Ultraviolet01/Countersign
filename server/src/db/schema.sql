@@ -123,6 +123,9 @@ DROP TRIGGER IF EXISTS audit_log_no_change ON audit_log;
 CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
 
+-- When the agent last called the API with its key (added after the first release).
+ALTER TABLE agent_tokens ADD COLUMN IF NOT EXISTS last_used_at timestamptz;
+
 -- Alerts already sent (a key per situation), so a sweep never repeats itself.
 CREATE TABLE IF NOT EXISTS alerts_sent (
   company_id           uuid NOT NULL REFERENCES companies(id),

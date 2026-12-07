@@ -180,6 +180,19 @@ export function ruleChange(e: AuditEntry, look: { bill: (id: unknown) => string;
   }
 }
 
+/** Names for ids in the audit log. */
+export function lookups(payees: Payee[], bills: (Bill & { payee_name: string })[]) {
+  const payeeById = new Map(payees.map((p) => [p.id, p]));
+  const billById = new Map(bills.map((b) => [b.id, b]));
+  return {
+    bill: (id: unknown) => {
+      const b = billById.get(String(id));
+      return b ? `${b.payee_name}${b.memo ? `: ${b.memo}` : ""}` : "Bill";
+    },
+    payee: (id: unknown) => payeeById.get(String(id))?.display_name ?? "a payee",
+  };
+}
+
 export function buildReport(r: ReportData): Sheet[] {
   const { company: co } = r;
   const from = r.range.from?.getTime() ?? -Infinity;
@@ -187,13 +200,7 @@ export function buildReport(r: ReportData): Sheet[] {
   const inRange = (d: Date) => d.getTime() >= from && d.getTime() <= to;
   const payeeById = new Map(r.payees.map((p) => [p.id, p]));
   const billById = new Map(r.bills.map((b) => [b.id, b]));
-  const look = {
-    bill: (id: unknown) => {
-      const b = billById.get(String(id));
-      return b ? `${b.payee_name}${b.memo ? `: ${b.memo}` : ""}` : "Bill";
-    },
-    payee: (id: unknown) => payeeById.get(String(id))?.display_name ?? "a payee",
-  };
+  const look = lookups(r.payees, r.bills);
 
   // ---------------------------------------------------------- activity
   const entries = r.audit.filter((e) => inRange(e.at)).sort((a, b) => a.id - b.id);

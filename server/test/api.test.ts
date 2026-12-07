@@ -210,3 +210,58 @@ test("owner extras: spreadsheet import, the Excel report, forecast, setup checkl
   assert.ok((await req("GET", `/v1/companies/${id}/bills`, kemi)).json.bills.some((b: any) => b.memo === "Salary" && b.critical && b.amount === NGN(280_000)));
   assert.equal((await req("GET", `/v1/companies/${id}/setup`, kemi)).json.steps.find((s: any) => s.key === "agent").done, true);
 });
+
+test("what the web app reads: rule checks one by one, activity in words, the agent's last check-in", async () => {
+  const ada = "test:ada-web";
+  const id = (await req("POST", "/v1/companies", ada, { name: "Web Co", limits: { per_payment_cap: NGN(100_000), daily_cap: NGN(300_000), cash_buffer: NGN(50_000) } })).json.company.id;
+  const host = await req("POST", `/v1/companies/${id}/payees`, ada, { display_name: "Northwind Hosting", bank_code: "058", account_number: "0123456789" });
+  const rent = await req("POST", `/v1/companies/${id}/payees`, ada, { display_name: "Adeola Properties", bank_code: "044", account_number: "0234567891" });
+  const small = (await req("POST", `/v1/companies/${id}/bills`, ada, { payee_id: host.json.payee.id, amount: NGN(45_000), first_due: "2026-12-10", memo: "Hosting" })).json.bill;
+  const big = (await req("POST", `/v1/companies/${id}/bills`, ada, { payee_id: rent.json.payee.id, amount: NGN(400_000), first_due: "2026-12-10", memo: "Rent" })).json.bill;
+
+  const key = await req("POST", `/v1/companies/${id}/agent-keys`, ada, { label: "agent" });
+  const before = (await req("GET", `/v1/companies/${id}/agent-keys`, ada)).json.keys[0];
+  assert.equal(before.last_used_at, null);
+  await req("GET", "/v1/agent/due", key.json.token);
+  const after = (await req("GET", `/v1/companies/${id}/agent-keys`, ada)).json.keys[0];
+  assert.ok(after.last_used_at, "the agent's call is recorded as a check-in");
+
+  // every rule, one row each; the small bill passes them all
+  const ok = await req("GET", `/v1/companies/${id}/bills/${small.id}/periods/0/checks`, ada);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.decision.outcome, "pay");
+  assert.ok(ok.json.checks.length >= 8);
+  assert.ok(ok.json.checks.every((c: any) => c.result === "pass"));
+
+  // the big one fails exactly the per-payment limit (and so goes over the 24-hour one too)
+  const over = await req("GET", `/v1/companies/${id}/bills/${big.id}/periods/0/checks`, ada);
+  assert.equal(over.json.decision.reason, "over_per_payment_cap");
+  const failing = over.json.checks.filter((c: any) => c.result !== "pass").map((c: any) => c.key);
+  assert.ok(failing.includes("per_payment"));
+  assert.ok(over.json.checks.find((c: any) => c.key === "per_payment").label.includes("₦100,000"));
+
+  // the agent's key cannot read checks, and another owner gets nothing
+  assert.equal((await req("GET", `/v1/companies/${id}/bills/${big.id}/periods/0/checks`, key.json.token)).status, 401);
+  assert.equal((await req("GET", `/v1/companies/${id}/bills/${big.id}/periods/0/checks`, "test:eve-web")).status, 404);
+  assert.equal((await req("GET", `/v1/companies/${id}/bills/${big.id}/periods/99999/checks`, ada)).status, 400);
+
+  await req("POST", "/v1/agent/pay", key.json.token, { bill_id: small.id, period: 0 });
+  await req("POST", "/v1/agent/propose", key.json.token, { bill_id: big.id, period: 0, note: "Over your limit" });
+
+  const act = await req("GET", `/v1/companies/${id}/activity`, ada);
+  assert.equal(act.status, 200);
+  const types = act.json.items.map((i: any) => i.type);
+  assert.ok(types.includes("Paid by the agent"));
+  assert.ok(types.includes("Sent to you"));
+  assert.ok(types.includes("Rule change"));
+  const paid = act.json.items.find((i: any) => i.type === "Paid by the agent");
+  assert.equal(paid.amount, -45_000);
+  assert.equal(paid.decided_by, "Agent");
+  assert.match(paid.what, /Northwind Hosting/);
+  const sent = act.json.items.find((i: any) => i.type === "Sent to you");
+  assert.ok(sent.proposal_id, "a proposal links to its approval screen");
+  // newest first
+  const times = act.json.items.map((i: any) => Date.parse(i.at));
+  assert.deepEqual(times, [...times].sort((a, b) => b - a));
+  assert.equal((await req("GET", `/v1/companies/${id}/activity?period=nonsense`, ada)).status, 400);
+});

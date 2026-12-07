@@ -29,3 +29,18 @@ jobs:
           docker run -d --name api -p 8787:8787 -e SUPABASE_URL=https://placeholder.supabase.co countersign
           for i in $(seq 1 30); do curl -sf localhost:8787/health && exit 0; sleep 1; done
           docker logs api; exit 1
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
