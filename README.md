@@ -1,0 +1,134 @@
+# Countersign
+
+**Your agent pays the small bills. You countersign the rest.**
+
+Small businesses in Nigeria pay rent, salaries, hosting and suppliers by hand, and a fake "we've changed our bank details" invoice can empty an account in one transfer. Countersign is an AI agent that pays a company's bills, but only the bills the owner listed, to the payee on file, inside the owner's limits. Anything else comes to the owner on Telegram to countersign with a tap.
+
+The rules run on the server, inside the same database transaction that records each payment. The agent only holds a key to a narrow API, never the bank keys. So even if the AI is tricked by an invoice, or its key is stolen, it can't pay anything the rules wouldn't allow.
+
+Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments track. All code in this repository was written during the hackathon.
+
+## What it does
+
+- **Bills the owner lists.** One-off, monthly or yearly. Payroll and rent can be marked critical: they go first and are never held back.
+- **The owner's line.** A per-payment limit, a rolling 24-hour limit and a cash buffer the balance must never go below. The agent pays alone inside the line. Outside it, the agent proposes and the owner countersigns.
+- **Checks the name on the account.** When a payee is added, Countersign asks the bank whose name the account is in. An invoice from "Northwind Hosting" that asks you to pay an account the bank says belongs to "CHINEDU OKAFOR" is held, with both names shown side by side. A new payee that looks like one you already pay, at a different account, is flagged too.
+- **Unusual amounts.** A bill more than 25% above what that payee usually gets goes to the owner.
+- **Invoice in, draft bill out.** A photo or PDF of an invoice becomes a draft bill (vendor, amount, due date, bank, account), with warning signs listed and nothing saved until the owner checks it.
+- **A second look that can only say "wait".** Before paying alone, the agent checks the bill's text for instructions aimed at software, then asks Claude for a quick review. Either can turn a payment into a request for the owner. Neither can release a payment the rules hold back.
+- **Countersign on Telegram.** Alerts with **Countersign**, **Reject** and **Reject and block payee**. Countersigning asks once more before money moves.
+- **A record that can't be edited.** Every decision, payment and rule change goes in an append-only audit log. The database refuses to change or delete its rows.
+
+## How it fits together
+
+```
+Owner (web app, Supabase sign-in) ──► /v1 API ──┐
+Owner (Telegram) ──► bot ───────────────────────┤
+                                                ▼
+                                   Rules + ledger (Postgres)
+                                                │  pays only what the rules allow
+                                                ▼
+                               Payout provider (Paystack, Flutterwave or demo bank)
+                                                ▲
+Agent (separate process, agent key) ──► /v1/agent API: due, pay, propose
+   └─ injection guard, then a Claude review (can only make it stricter)
+```
+
+| Piece | Where |
+|---|---|
+| The rules, as a pure function | [`server/src/policy.ts`](server/src/policy.ts) |
+| Payments, proposals, countersigning, transfers | [`server/src/service.ts`](server/src/service.ts) |
+| Bank-name checks and lookalike payees | [`server/src/names.ts`](server/src/names.ts) |
+| Payout providers | [`server/src/providers/`](server/src/providers/) |
+| HTTP API | [`server/src/api.ts`](server/src/api.ts) |
+| The agent | [`server/src/agent/`](server/src/agent/) |
+| Invoice reader | [`server/src/invoices.ts`](server/src/invoices.ts) |
+| Telegram bot | [`server/src/telegram/bot.ts`](server/src/telegram/bot.ts) |
+| Database schema | [`server/src/db/schema.sql`](server/src/db/schema.sql) |
+
+### Why the agent can't go past the line
+
+1. **The agent never holds money keys.** It has an agent key for `/v1/agent` (stored only as a hash), which can read due bills, pay a listed bill period, or propose one. That's all.
+2. **Every payment re-runs the rules on the server,** whatever the agent decided. It runs inside a transaction with the company's row locked, so two agent runs can't both squeeze under the daily limit.
+3. **A bill period can be paid once.** A unique index in the database enforces it. Only a failed or reversed transfer frees the period again.
+4. **The owner's countersignature lifts the limits but never pays a blocked payee,** a cancelled bill, an already-paid period, or more than the balance.
+5. **Transfers are idempotent.** Each payment has its own reference, so a retry can't pay twice. A transfer whose outcome is unknown stays pending until the provider is asked.
+
+## Run it
+
+Requires Node.js 22.
+
+```bash
+cd server
+npm install
+npm test                          # 41 tests on an in-process Postgres, no services needed
+
+# Start the API with the demo bank and an in-memory database
+ALLOW_DEV_AUTH=1 npm run dev
+
+# In another terminal: set up the demo company (prints an agent key and a Telegram link code)
+npm run seed:demo -- --api http://localhost:8787 --token dev:demo-owner
+
+# Run one round of the agent
+COUNTERSIGN_AGENT_KEY=cs_agent_... AGENT_REVIEW=off npm run agent -- --once
+```
+
+A demo round pays the hosting, internet and both salaries alone. It sends the ₦2,400,000 rent (over the ₦500,000 limit) and the fake "Northwind Hosting" invoice (account in a stranger's name) to the owner.
+
+For a real setup, copy `server/.env.example` to `server/.env` and fill in:
+- `DATABASE_URL`, then run `npm run migrate`
+- `SUPABASE_URL` for owner sign-in
+- `ANTHROPIC_API_KEY` for invoice reading and the agent's review
+- `TELEGRAM_BOT_TOKEN`
+- a payout provider (see the next section)
+
+The agent runs as its own process (`npm run agent`) and needs only `COUNTERSIGN_API_URL` and `COUNTERSIGN_AGENT_KEY`.
+
+### Payout providers
+
+- **Demo bank** (`PAYOUT_PROVIDER=demo`, the default). Made-up accounts with made-up registered names, a balance held in memory, and transfers that settle after `DEMO_SETTLE_MS`. Nothing real moves. It's labelled as demo data everywhere it appears.
+- **Flutterwave** (`flutterwave`). Uses the v3 Transfers API. In test mode, transfers to Flutterwave's test accounts (Access Bank `044`, `0690000031` to `0690000041`) stay pending unless the reference ends in a mock suffix. `FLW_TEST_REFERENCE_SUFFIX=_PMCKDU_1` makes them succeed after one minute. Source: [Flutterwave testing docs](https://developer.flutterwave.com/docs/testing).
+- **Paystack** (`paystack`). Uses Paystack Transfers, with webhooks checked by HMAC-SHA512. Not yet tested against a live Paystack test key: their docs couldn't be read from the build environment.
+
+In test mode, neither provider returns real registered names for real accounts. That's why the demo shows the name check with the demo bank.
+
+## API
+
+The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access token>`. Amounts are in **kobo**.
+
+| Method | Path | |
+|---|---|---|
+| GET, POST | `/v1/companies` | List or create companies (with limits) |
+| GET, PATCH | `/v1/companies/:id` | Details and balance; change name or limits |
+| POST | `/v1/companies/:id/pause`, `/unpause` | Stop or restart the agent |
+| GET, POST | `/v1/companies/:id/payees` | Add a payee: the bank's name is checked; returns warnings |
+| PATCH | `/v1/companies/:id/payees/:payeeId` | Allow or block; acknowledge a name mismatch |
+| GET, POST | `/v1/companies/:id/bills` | List or add bills |
+| DELETE | `/v1/companies/:id/bills/:billId` | Cancel a bill |
+| GET | `/v1/companies/:id/due?days=14` | Unpaid bills due, each with the rules' decision |
+| GET | `/v1/companies/:id/proposals?status=open` | Waiting for the owner |
+| POST | `/v1/companies/:id/proposals/:pid/approve` | Countersign |
+| POST | `/v1/companies/:id/proposals/:pid/reject` | Reject (`block_payee: true` to block too) |
+| GET | `/v1/companies/:id/payments`, `/audit` | History |
+| GET, POST, DELETE | `/v1/companies/:id/agent-keys` | Hire or fire the agent |
+| POST | `/v1/companies/:id/telegram-link` | One-time code for `/link` in the bot |
+| POST | `/v1/companies/:id/invoices/read` | Multipart `file`: an invoice becomes a draft bill |
+| GET | `/v1/banks` | Nigerian banks and codes |
+
+The agent API is `/v1/agent/me`, `/v1/agent/due`, `/v1/agent/check`, `/v1/agent/pay` and `/v1/agent/propose`, with `Authorization: Bearer cs_agent_...`.
+
+Payout webhooks go to `POST /v1/webhooks/payouts`.
+
+## Known limits
+
+- One payout account per deployment: every company pays from the same provider balance. A real product would connect each company's own account.
+- Monthly bills repeat on the same day of the month, moved to the last day in shorter months.
+- The demo bank's balance lives in memory and resets when the server restarts.
+
+## Built with
+
+TypeScript, Node.js, [Hono](https://hono.dev), [Zod](https://zod.dev), [node-postgres](https://node-postgres.com), [PGlite](https://pglite.dev) for tests, [jose](https://github.com/panva/jose), the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (Claude for invoice reading and payment review), the Telegram Bot API, and the Paystack and Flutterwave transfer APIs. Claude Code helped write the code.
+
+## License
+
+MIT

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
+import { NIGERIAN_BANKS } from "./banks.ts";
 import { AppError } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
 import { Countersign, type Company, type Payee, maskAccount } from "./service.ts";
@@ -44,6 +45,9 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   app.get("/health", (c) => c.json({ ok: true, provider: cs.provider.name }));
+
+  /** Banks for the payee form. Public: it is the same list for everyone. */
+  app.get("/v1/banks", (c) => c.json({ banks: NIGERIAN_BANKS.map(({ code, name }) => ({ code, name })) }));
 
   // ============================================================ webhooks
 

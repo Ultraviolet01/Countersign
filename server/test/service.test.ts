@@ -122,7 +122,7 @@ test("the scam invoice: right business name, a stranger's account", async () => 
   assert.match(warnings.find((w) => w.code === "name_mismatch")!.message, /CHINEDU OKAFOR/);
 
   const bill = await cs.addBill(co.id, "agent:invoice-reader", { payeeId: payee.id, amount: NGN(45_000), firstDue: new Date("2026-12-10T00:00:00Z"), source: "invoice" });
-  await assert.rejects(cs.agentPay(co.id, tok.id, bill.id, 0), (e: unknown) => e instanceof PolicyRefusal && e.decision.reason === "new_payee");
+  await assert.rejects(cs.agentPay(co.id, tok.id, bill.id, 0), (e: unknown) => e instanceof PolicyRefusal && e.decision.reason === "name_mismatch");
   const prop = await cs.agentPropose(co.id, tok.id, bill.id, 0, "Payee's bank details changed; the account is in another name.");
   // The owner rejects and blocks the account in one step.
   await cs.reject(co.id, "telegram:42", prop.id, "Scam", true);

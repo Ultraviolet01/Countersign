@@ -79,10 +79,11 @@ export function decide(i: PolicyInput): Decision {
   }
   if (payee.status === "blocked") return refuse("payee_blocked", "The owner blocked this payee.");
 
-  if (payee.status !== "allowed") return owner("new_payee", "The owner has not approved this payee yet.");
+  // A stranger's name on the account is the louder warning, so it comes first.
   if (payee.nameCheck === "mismatch") {
     return owner("name_mismatch", "The bank's name for this account does not match the payee.");
   }
+  if (payee.status !== "allowed") return owner("new_payee", "The owner has not approved this payee yet.");
   if (bill.amount > i.limits.perPaymentCap) {
     return owner("over_per_payment_cap", `${naira(bill.amount)} is over the ${naira(i.limits.perPaymentCap)} per-payment limit.`);
   }
