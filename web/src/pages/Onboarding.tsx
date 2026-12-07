@@ -5,12 +5,23 @@ import { api, type Company } from "../api.ts";
 import { demoMode, enterDemo, signInWithGoogle, takeSignInError, whoAmI } from "../auth.ts";
 import { Icon, LineMark, errorText, toast } from "../components/ui.tsx";
 import { naira, toKobo } from "../format.ts";
+import { TreasuryPreview } from "../components/Preview.tsx";
 
-/** A centred card on the grid backdrop. */
-export function Panel({ children, wide, label, onClose }: { children: ReactNode; wide?: boolean; label: string; onClose?: () => void }) {
+/** A centred card over the treasury, blurred behind it: what opens once you're in. */
+export function Panel({ children, wide, label, onClose, above }: { children: ReactNode; wide?: boolean; label: string; onClose?: () => void; above?: ReactNode }) {
+  useEffect(() => {
+    if (!onClose) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
   return (
-    <div className="ob">
-      <div className="backdrop" aria-hidden />
+    <>
+    <div className="ob-behind" aria-hidden ref={(el) => el?.setAttribute("inert", "")}>
+      <TreasuryPreview />
+    </div>
+    <div className="ob" onMouseDown={(e) => onClose && e.target === e.currentTarget && onClose()}>
+      {above}
       <section className={`ob-card${wide ? " wide" : ""}`} role="dialog" aria-label={label}>
         {onClose && (
           <button className="linkbtn ob-close" onClick={onClose} aria-label="Close">
@@ -20,6 +31,7 @@ export function Panel({ children, wide, label, onClose }: { children: ReactNode;
         {children}
       </section>
     </div>
+    </>
   );
 }
 
@@ -45,9 +57,8 @@ export function SignInPanel({ onIn }: { onIn: () => void }) {
   const [err, setErr] = useState<string | null>(() => takeSignInError());
   const [busy, setBusy] = useState(false);
   return (
-    <Panel label="Sign in">
+    <Panel label="Sign in" above={<a className="wordmark ob-wordmark" href="#/">COUNTERSIGN</a>}>
       <div className="ob-center">
-        <a className="wordmark" href="#/" style={{ padding: 0 }}>COUNTERSIGN</a>
         <h1 className="ob-title">Sign in to open your treasury</h1>
         <p className="ob-lead">
           Your Google account owns your companies' rules. The agent gets its own narrow key; Countersign never sees your Google password or your bank login.
@@ -180,7 +191,7 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
 export function AgentKeyPanel({ token, expires, onDone }: { token: string; expires: string; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
-    <Panel label="Your agent's key">
+    <Panel label="Your agent's key" above={<span className="wordmark ob-wordmark">COUNTERSIGN</span>}>
       <div className="ob-center">
         <span className="ob-icon"><Icon name="shield" size={22} /></span>
         <h1 className="ob-title">Your agent's key</h1>
@@ -201,10 +212,15 @@ export function AgentKeyPanel({ token, expires, onDone }: { token: string; expir
 export function CompanyPicker({ companies, onPick, onAdd, onSignOut }: { companies: Company[]; onPick: (id: string) => void; onAdd: () => void; onSignOut: () => void }) {
   const me = whoAmI();
   return (
-    <Panel label="Your companies">
-      <p className="muted" style={{ fontSize: 13, margin: "0 0 8px" }}>
-        Signed in as <strong style={{ fontWeight: 500, color: "var(--ink)" }}>{me?.email ?? me?.name ?? "you"}</strong> · <button className="linkbtn" style={{ fontSize: 13 }} onClick={onSignOut}>Use another account</button>
-      </p>
+    <Panel
+      label="Your companies"
+      above={
+        <>
+          <span className="wordmark ob-wordmark">COUNTERSIGN</span>
+          <p className="ob-signed">Signed in as <strong>{me?.email ?? me?.name ?? "you"}</strong> · <button className="linkbtn" onClick={onSignOut}>Use another account</button></p>
+        </>
+      }
+    >
       <h1 className="ob-title" style={{ textAlign: "left" }}>Your companies</h1>
       <div className="ob-list">
         {companies.map((c) => (

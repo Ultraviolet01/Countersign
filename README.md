@@ -106,8 +106,8 @@ More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/
 #### First visit
 
 1. **Sign in.** "Continue with Google" (or "Open the demo company" in demo mode). The same button creates the account.
-2. **Name your first company and draw its line:** per-payment limit, 24-hour limit and cash buffer. "Hire Countersign's agent now" is ticked by default; the agent's key is then shown once.
-3. **Finish setting up.** A checklist on the Overview: add a payee (the bank's name is checked), list a bill, hire the agent, link Telegram, first bill paid. Each step has its button.
+2. **Name your first company and draw its line**, over the dashboard shown blurred behind the card: per-payment limit, 24-hour limit and cash buffer. "Hire Countersign's agent now" is ticked by default; the agent's key is then shown once.
+3. **Finish setting up.** Straight after, the Overview shows the list to fill in (as Keel's "Finish setting up" and Sluice's "Get started"): fund the payout account above the cash buffer, add a payee (the bank's name is checked), list a bill, hire the agent, link Telegram, first bill paid. Each step opens in place and ticks off when done.
 4. **Several companies?** After sign-in you choose one; the company card at the top of the sidebar switches between them and adds more.
 
 #### Turning on Google sign-in

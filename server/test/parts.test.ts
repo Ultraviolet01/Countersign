@@ -144,6 +144,12 @@ test("Telegram: link, alert, countersign with a second tap, reject and block; st
   const code = await cs.createTelegramLinkCode(co.id, "owner:u1");
   await bot.handle({ update_id: 1, message: { chat: { id: 42 }, text: `/link ${code}` } });
   assert.match(sent.at(-1)!.body.text, /Linked to <b>Kora &lt;Studio&gt;<\/b>/);
+  // the app's t.me/<bot>?start=CODE link arrives as "/start CODE" and links too; a bare /start just says hello
+  const code2 = await cs.createTelegramLinkCode(co.id, "owner:u1");
+  await bot.handle({ update_id: 2, message: { chat: { id: 42 }, text: `/start ${code2}` } });
+  assert.match(sent.at(-1)!.body.text, /Linked to/);
+  await bot.handle({ update_id: 3, message: { chat: { id: 44 }, text: "/start" } });
+  assert.match(sent.at(-1)!.body.text, /send me the code/);
 
   const prop = await cs.agentPropose(co.id, tok.id, bill.id, 0, "Above your limit");
   const alert = sent.at(-1)!.body;

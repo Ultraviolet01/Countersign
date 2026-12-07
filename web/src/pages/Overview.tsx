@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Forecast } from "../api.ts";
 import { go, useCompany } from "../App.tsx";
 import { AddPayeeModal, ExportModal, NewBillModal } from "../components/forms.tsx";
-import { Chip, Icon, LineMark, Loading, useLoad } from "../components/ui.tsx";
+import { Chip, Icon, LineMark, Loading, Modal, errorText, toast, useLoad } from "../components/ui.tsx";
 import { ACTIVITY_TONE, reason } from "../reasons.ts";
 import { age, ago, amount, compact, longToday, naira, plural, shortDate } from "../format.ts";
 
@@ -51,7 +51,7 @@ export default function Overview() {
         </div>
       </div>
 
-      {setup.done < setup.total && <Setup company={company.name.replace(/ \(demo\)$/, "")} setup={setup} onPayee={() => setModal("payee")} onBill={() => setModal("bill")} />}
+      {(setup.done < setup.total || (co.balance !== null && co.balance <= company.cash_buffer)) && <Setup company={company.name.replace(/ \(demo\)$/, "")} setup={setup} balance={co.balance} onPayee={() => setModal("payee")} onBill={() => setModal("bill")} />}
 
       <div className="grid g-main" style={{ alignItems: "start" }}>
         <div className="card">
@@ -327,37 +327,69 @@ const STEP_NOTE: Record<string, string> = {
   agent: "A key that can only pay listed bills inside your line, or send them to you",
   telegram: "Countersign or reject from your phone, with the reason attached",
   first_payment: "The agent pays the first bill that falls due inside your line",
+  fund: "Money in the account the agent pays from, above your cash buffer",
 };
 
-/** "Finish setting up": what's left before the agent can look after this company's bills. */
-function Setup({ company, setup, onPayee, onBill }: { company: string; setup: { steps: { key: string; label: string; done: boolean }[]; done: number; total: number }; onPayee: () => void; onBill: () => void }) {
+/** "Finish setting up" (Keel) / "Get started" (Sluice): the list to fill in after naming the company. Hidden once all are done. */
+function Setup({ company, setup, balance, onPayee, onBill }: { company: string; setup: { steps: { key: string; label: string; done: boolean }[]; done: number; total: number }; balance: number | null; onPayee: () => void; onBill: () => void }) {
+  const { company: co, refresh } = useCompany();
+  const [key, setKey] = useState<{ token: string; expires: string } | null>(null);
+  const [link, setLink] = useState<{ code: string; instructions: string } | null>(null);
+  const bot = import.meta.env.VITE_TELEGRAM_BOT as string | undefined;
+  // Sluice's "Fund the vault": here, money in the payout account above the cash buffer.
+  const funded = balance !== null && balance > co.cash_buffer;
+  const steps = [...setup.steps];
+  steps.splice(1, 0, { key: "fund", label: "Fund the payout account", done: funded });
+  const done = steps.filter((x) => x.done).length;
   const action: Record<string, React.ReactNode> = {
     limits: <button className="btn small" onClick={() => go("#/app/rules")}>Set limits</button>,
+    fund: <button className="btn small" onClick={() => go("#/app/bills")}>See what's due</button>,
     payee: <button className="btn primary small" onClick={onPayee}>Add payee</button>,
     bill: <button className="btn small" onClick={onBill}>New bill</button>,
-    agent: <button className="btn small" onClick={() => go("#/app/rules")}>Hire the agent</button>,
-    telegram: <button className="btn small" onClick={() => go("#/app/rules")}>Link Telegram</button>,
+    agent: <button className="btn small" onClick={() => api.hireAgent(co.id, "agent", 30).then((k) => setKey({ token: k.token, expires: k.expires_at }), (e) => toast(errorText(e)))}>Hire the agent</button>,
+    telegram: <button className="btn small" onClick={() => api.telegramLink(co.id).then(setLink, (e) => toast(errorText(e)))}>Link Telegram</button>,
   };
-  const next = setup.steps.find((s) => !s.done);
+  const next = steps.find((x) => !x.done);
   return (
     <section className="setup">
       <div>
         <h2>Finish setting up {company}</h2>
-        <p className="why">{setup.done} of {setup.total} done. {next?.key === "payee" || next?.key === "bill" ? "Until there's a payee and a bill, the agent has nothing it may pay." : "A few steps left before the agent looks after this company's bills."}</p>
-        <div className="bar" style={{ marginTop: 14 }}><i style={{ width: `${Math.round((setup.done / setup.total) * 100)}%` }} /></div>
+        <p className="why">
+          {done} of {steps.length} done. Your line is already drawn.{" "}
+          {next?.key === "payee" || next?.key === "bill" ? "Until there's a payee and a bill, the agent has nothing it may pay." : next?.key === "fund" ? `Top up the payout account above the ${naira(co.cash_buffer)} cash buffer, or the agent holds every bill.` : "A few steps left before the agent looks after this company's bills."}
+        </p>
+        <div className="bar" style={{ marginTop: 14 }}><i style={{ width: `${Math.round((done / steps.length) * 100)}%` }} /></div>
       </div>
       <div className="checklist">
-        {setup.steps.map((s) => (
-          <div key={s.key} className={`ck${s.done ? " done" : ""}`}>
-            <span className="box">{s.done && <Icon name="check" size={13} stroke={2.5} />}</span>
+        {steps.map((x) => (
+          <div key={x.key} className={`ck${x.done ? " done" : ""}${x.key === next?.key ? " next" : ""}`}>
+            <span className="box">{x.done && <Icon name="check" size={13} stroke={2.5} />}</span>
             <span className="t">
-              <b>{s.label}</b>
-              <span>{STEP_NOTE[s.key] ?? ""}</span>
+              <b>{x.label}</b>
+              <span>{STEP_NOTE[x.key] ?? ""}</span>
             </span>
-            {!s.done && action[s.key]}
+            {!x.done && action[x.key]}
           </div>
         ))}
       </div>
+      {key && (
+        <Modal title="Your agent's key" sub="Shown once. Put it in the agent's COUNTERSIGN_AGENT_KEY setting." onClose={() => (setKey(null), refresh())}>
+          <code className="key" style={{ display: "block", wordBreak: "break-all", padding: 14 }}>{key.token}</code>
+          <p className="muted" style={{ fontSize: 14 }}>It works until {shortDate(key.expires)}. It can pay listed bills inside your line or send them to you, nothing else. Rotate or revoke it in Rules.</p>
+          <div className="foot">
+            <button className="btn" onClick={() => navigator.clipboard.writeText(key.token).then(() => toast("Copied."), () => {})}>Copy key</button>
+            <button className="btn primary" onClick={() => (setKey(null), refresh())}>Done</button>
+          </div>
+        </Modal>
+      )}
+      {link && (
+        <Modal title="Link Telegram" sub="Countersign and reject from your phone." onClose={() => (setLink(null), refresh())}>
+          <p>{bot ? <><a className="btn primary" href={`https://t.me/${bot}?start=${link.code}`} target="_blank" rel="noreferrer">Open @{bot} and link</a> or send</> : "Send"} this to the Countersign bot on Telegram, within 15 minutes:</p>
+          <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/link {link.code}</code>
+          <p className="muted" style={{ fontSize: 14 }}>The code works once. When the bot replies "Linked", bills that need you arrive there with Countersign, Reject and Reject and block payee buttons.</p>
+          <div className="foot"><button className="btn primary" onClick={() => (setLink(null), refresh())}>Done</button></div>
+        </Modal>
+      )}
     </section>
   );
 }

@@ -254,9 +254,9 @@ function AgentBand({ company, hasKey, keyLabel, onDone }: { company: Company; ha
       )}
       {link && (
         <Modal title="Link Telegram" sub="Countersign and reject from your phone." onClose={() => setLink(null)}>
-          <p>Send this to {bot ? <a href={`https://t.me/${bot}?start=${link.code}`}>@{bot}</a> : "the Countersign bot"} on Telegram:</p>
-          <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/start {link.code}</code>
-          <p className="muted" style={{ fontSize: 14 }}>{link.instructions}</p>
+          <p>{bot ? <><a className="btn primary" href={`https://t.me/${bot}?start=${link.code}`} target="_blank" rel="noreferrer">Open @{bot} and link</a> or send</> : "Send"} this to the Countersign bot on Telegram, within 15 minutes:</p>
+          <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/link {link.code}</code>
+          <p className="muted" style={{ fontSize: 14 }}>The code works once. When the bot replies "Linked", bills that need you arrive there with Countersign, Reject and Reject and block payee buttons.</p>
         </Modal>
       )}
     </div>

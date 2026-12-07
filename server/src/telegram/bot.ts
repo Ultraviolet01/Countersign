@@ -146,13 +146,14 @@ Top up before then, or the agent will hold these for you.`,
   private async onText(chatId: string, text: string) {
     const [cmd = "", arg = ""] = text.split(/\s+/, 2);
     const command = cmd.toLowerCase().replace(/@.*$/, "");
-    if (command === "/link") {
+    // "/start CODE" is what Telegram sends when the owner taps the app's t.me/<bot>?start=CODE link.
+    if (command === "/link" || (command === "/start" && arg)) {
       const co = arg ? await this.cs.linkTelegram(arg, chatId) : null;
       return this.tg.send(chatId, co ? `✅ Linked to <b>${esc(co.name)}</b>. Bills that need you will arrive here.` : "That code is wrong or has expired. Create a new one in the app.");
     }
     const companies = await this.cs.companiesForChat(chatId);
     if (companies.length === 0) {
-      return this.tg.send(chatId, "Hi, I'm Countersign. Your agent pays your bills inside your limits, and anything else comes here for you to countersign.\n\nTo start, open the app, go to Settings, Telegram, and send me the code: <code>/link CODE</code>");
+      return this.tg.send(chatId, "Hi, I'm Countersign. Your agent pays your bills inside your limits, and anything else comes here for you to countersign.\n\nTo start, open the app, press Link Telegram (on the Overview checklist or in Rules), and send me the code: <code>/link CODE</code>");
     }
     if (command === "/balance") {
       const bal = await this.cs.balance();
