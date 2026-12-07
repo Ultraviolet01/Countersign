@@ -1,17 +1,23 @@
 {
-  "name": "server",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "directories": {
-    "test": "test"
+  "name": "countersign-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Countersign backend: an AI agent pays a company's bills, but only inside the owner's rules. Everything else waits for the owner to countersign.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "agent": "tsx src/agent/main.ts",
+    "bot": "tsx src/telegram/main.ts",
+    "migrate": "tsx src/db/migrate.ts",
+    "seed:demo": "tsx src/demo/seed.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "@hono/node-server": "^1.19.19",
     "hono": "^4.13.23",
