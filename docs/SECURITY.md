@@ -47,6 +47,36 @@ Countersign protects a company from two things: an agent that is fooled (by a fa
 | Company isolation | Every owner route checks the signed-in user owns the company (404 otherwise, so ids don't leak); an agent key only sees its own company | `ownedCompany`, `policyInput` |
 | Safe reports | Text in the Excel report that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`) is stored as text with a `'` in front, because payee names and memos come from invoices. A formula in an imported workbook is read only as its saved value | [`report.ts`](../server/src/report.ts), [`bill-import.ts`](../server/src/bill-import.ts) |
 
+## Hostile input
+
+Each line is a test in [`hardening.test.ts`](../server/test/hardening.test.ts). Bad input gets a 4xx answer, never a 500, and leaves nothing behind.
+
+| The attack | What happens | Where |
+|---|---|---|
+| Junk or SQL in an id (`'; DROP TABLE…`, `%00`, 5,000 characters) | 404: anything that isn't a record id can't exist. Every query is parameterised | [`text.ts`](../server/src/text.ts), [`service.ts`](../server/src/service.ts) |
+| A body that isn't JSON | 400 | [`api.ts`](../server/src/api.ts) |
+| A huge body | 413 before it is read: 64 KB for JSON, 2 MB for a spreadsheet, 8 MB for an invoice, 256 KB for a webhook | `maxBody` in [`api.ts`](../server/src/api.ts) |
+| A zip bomb sent as a workbook (40 MB of zeros packed into 40 KB, lying about its size) | Every part is unpacked first with a hard 8 MB cap on what comes out, trusting the bytes, not the sizes the file claims. ExcelJS never sees it | `checkZip` in [`bill-import.ts`](../server/src/bill-import.ts) |
+| A sheet with 20,000 lines | One problem ("import at most 50"), not 20,000 | `billsFromTable` |
+| An import with one bad line among good ones | Every line is checked before anything is saved | `importBills` |
+| Hidden characters in a name, memo or note: a right-to-left override that shows "gnitsoH" as "Hosting", zero-width spaces, bidi isolates, a NUL byte | 400. Accented Nigerian names (Ọ̀jọ́ Adébáyọ̀) are fine | [`text.ts`](../server/src/text.ts) |
+| A due date in the year 275760 | 400: dates run from 2000 to 2100 | `dueDate` |
+| Creating companies, payees or bills without end | At most 20 companies per account, 1,000 payees and 5,000 bills per company | `MAX_*` in [`service.ts`](../server/src/service.ts) |
+| Running up the model bill by reading invoices in a loop | At most 30 invoice reads per company per hour (429) | `INVOICE_READS_PER_HOUR` |
+| Countersigning the same request from the app and Telegram at once | One payment; the rest are told it's already approved | `FOR UPDATE` in [`approve`](../server/src/service.ts) |
+
+Every answer carries `X-Content-Type-Options: nosniff`, `X-Frame-Options`, `Strict-Transport-Security` and related headers, and money data is sent with `Cache-Control: no-store`. The built web app carries a Content-Security-Policy that lets only its own scripts run and lets it talk only to its API and Supabase ([`vite.config.ts`](../web/vite.config.ts)).
+
+## Telegram
+
+Whoever holds the linked chat can countersign, so:
+
+- **Private chats only.** The bot refuses to link a group, and a button counts only when the person tapping it is the private chat's own user. In a group, every member could otherwise countersign.
+- **Codes are hard to guess.** Ten characters from 32 (50 bits), valid 15 minutes, used once. Making a new code cancels the company's earlier unused ones.
+- **Guessing is cut off.** After 5 wrong codes, a chat must wait 15 minutes, even if its next code is right.
+- **A moved link is announced.** When a company's Telegram moves to another chat, the old chat is told, in case it wasn't the owner who moved it.
+- **Stricter only.** Telegram can pause, reject and block. It can't unpause or raise a limit, and countersigning asks twice.
+
 ## If the agent's key is stolen
 
 Each line is a test in [`attacks.test.ts`](../server/test/attacks.test.ts), run through the real HTTP API.

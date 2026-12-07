@@ -1,5 +1,7 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { secureHeaders } from "hono/secure-headers";
 import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
 import { NIGERIAN_BANKS } from "./banks.ts";
@@ -8,6 +10,7 @@ import { buildReport, describe, lookups, toXlsx, who } from "./report.ts";
 import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
 import { Countersign, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
+import { line, prose } from "./text.ts";
 
 type Env = { Variables: { company: Company; actor: string; tokenId: string; me: { userId: string; email: string | null } } };
 
@@ -19,6 +22,21 @@ const limits = z.object({
   daily_cap: z.number().int().min(0).max(1e14),
   cash_buffer: z.number().int().min(0).max(1e14),
 });
+/** A due date as a real day between 2000 and 2100. */
+const dueDate = z.coerce.date().min(new Date(Date.UTC(2000, 0, 1)), "Too early").max(new Date(Date.UTC(2100, 11, 31)), "Too late");
+
+/** How big a request body may be. Spreadsheets and invoices are files; everything else is a little JSON. */
+const KB = 1024;
+function maxBody(path: string) {
+  if (path.endsWith("/bills/import")) return 2 * 1024 * KB + 64 * KB;
+  if (path.endsWith("/invoices/read")) return 8 * 1024 * KB + 64 * KB;
+  if (path === "/v1/webhooks/payouts") return 256 * KB;
+  return 64 * KB;
+}
+
+/** Invoice reading calls a paid model: at most this many reads per company per hour. */
+export const INVOICE_READS_PER_HOUR = 30;
+
 const toLimits = (l: z.infer<typeof limits>) => ({ perPaymentCap: l.per_payment_cap, dailyCap: l.daily_cap, cashBuffer: l.cash_buffer });
 
 export interface ApiOptions {
@@ -26,6 +44,8 @@ export interface ApiOptions {
   verifyOwner: OwnerVerifier;
   invoices?: InvoiceReader;
   webOrigin?: string;
+  /** Clock for rate limits; defaults to Date.now. */
+  nowMs?: () => number;
 }
 
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -66,13 +86,26 @@ const bearer = (c: Context) => {
   return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
 };
 
-export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) {
+export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.now }: ApiOptions) {
   const app = new Hono<Env>();
+
+  // nosniff, no framing, no referrer leaks and the like on every answer; money data is never cached.
+  app.use("*", secureHeaders({ crossOriginResourcePolicy: false }));
+  app.use("/v1/*", async (c, next) => {
+    await next();
+    if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
+  });
+  // Refuse oversized bodies before reading them, whether or not they say how big they are.
+  app.use("/v1/*", (c, next) =>
+    bodyLimit({ maxSize: maxBody(c.req.path), onError: (cc) => cc.json({ error: "too_large", message: "That request is too large." }, 413) })(c, next),
+  );
 
   app.use("/v1/*", cors({ origin: webOrigin ? webOrigin.split(",") : "*", allowHeaders: ["Authorization", "Content-Type"], allowMethods: ["GET", "POST", "PATCH", "DELETE"] }));
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: "bad_request", message: "Invalid input", issues: err.issues }, 400);
+    // c.req.json() on a body that isn't JSON.
+    if (err instanceof SyntaxError) return c.json({ error: "bad_request", message: "The body is not valid JSON" }, 400);
     if (err instanceof AppError) {
       const body: Record<string, unknown> = { error: err.code, message: err.message, ...err.extra };
       return c.json(body, err.status as 400);
@@ -143,7 +176,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
     return c.json(await cs.check(c.get("company").id, q.bill_id, q.period));
   });
 
-  const billPeriod = z.object({ bill_id: z.string().max(64), period: periodNo, note: z.string().max(1000).default("") });
+  const billPeriod = z.object({ bill_id: z.string().max(64), period: periodNo, note: prose(1000).default("") });
 
   agent.post("/pay", async (c) => {
     const b = billPeriod.parse(await c.req.json());
@@ -162,6 +195,8 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   // ============================================================ owner API
 
   const owner = new Hono<Env>();
+  /** When each company last had invoices read, for the hourly cap. */
+  const invoiceReads = new Map<string, number[]>();
   owner.use("*", async (c, next) => {
     const me = await verifyOwner(bearer(c));
     if (!me) return c.json({ error: "unauthorized", message: "Sign in again" }, 401);
@@ -174,7 +209,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   owner.get("/companies", async (c) => c.json({ companies: await cs.companiesOf(me(c).userId) }));
 
   owner.post("/companies", async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(120), limits }).parse(await c.req.json());
+    const b = z.object({ name: line(120).pipe(z.string().min(1)), limits }).parse(await c.req.json());
     const co = await cs.createCompany(me(c).userId, me(c).email, b.name, toLimits(b.limits));
     return c.json({ company: co }, 201);
   });
@@ -199,7 +234,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
 
   owner.patch("/companies/:id", async (c) => {
     const b = z
-      .object({ name: z.string().trim().min(1).max(120).optional(), limits: limits.partial().optional(), reason: z.string().max(280).optional() })
+      .object({ name: line(120).pipe(z.string().min(1)).optional(), limits: limits.partial().optional(), reason: prose(280).optional() })
       .parse(await c.req.json());
     const l = b.limits;
     const co = await cs.updateCompany(id(c), actor(c), {
@@ -218,9 +253,9 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   owner.post("/companies/:id/payees", async (c) => {
     const b = z
       .object({
-        display_name: z.string().trim().min(1).max(120),
-        bank_code: z.string().trim(),
-        account_number: z.string().trim(),
+        display_name: line(120).pipe(z.string().min(1)),
+        bank_code: z.string().trim().max(10),
+        account_number: z.string().trim().max(20),
         status: z.enum(["unknown", "allowed", "blocked"]).default("allowed"),
         acknowledge_name_mismatch: z.boolean().default(false),
       })
@@ -244,7 +279,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   /** Allow or block several payees at once. */
   owner.post("/companies/:id/payees/status", async (c) => {
     const b = z
-      .object({ payee_ids: z.array(z.string()).min(1).max(MAX_IMPORT_ROWS), status: z.enum(["unknown", "allowed", "blocked"]), acknowledge_name_mismatch: z.boolean().default(false) })
+      .object({ payee_ids: z.array(z.string().max(64)).min(1).max(MAX_IMPORT_ROWS), status: z.enum(["unknown", "allowed", "blocked"]), acknowledge_name_mismatch: z.boolean().default(false) })
       .parse(await c.req.json());
     const out = [];
     for (const pid of b.payee_ids) out.push(publicPayee(await cs.setPayeeStatus(id(c), actor(c), pid, b.status, b.acknowledge_name_mismatch)));
@@ -256,12 +291,12 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   owner.post("/companies/:id/bills", async (c) => {
     const b = z
       .object({
-        payee_id: z.string(),
+        payee_id: z.string().max(64),
         amount: kobo,
-        first_due: z.coerce.date(),
+        first_due: dueDate,
         interval_months: z.number().int().min(0).max(24).default(0),
         periods: z.number().int().positive().max(1200).nullable().default(null),
-        memo: z.string().max(200).default(""),
+        memo: line(200).default(""),
         critical: z.boolean().default(false),
       })
       .parse(await c.req.json());
@@ -305,7 +340,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   /** Reopen a bill period the owner rejected, so the agent may pay or propose it again. */
   owner.post("/companies/:id/bills/:billId/periods/:period/reopen", async (c) => {
     const period = z.coerce.number().pipe(periodNo).parse(c.req.param("period"));
-    const b = z.object({ note: z.string().max(500).default("") }).parse(await c.req.json().catch(() => ({})));
+    const b = z.object({ note: prose(500).default("") }).parse(await c.req.json().catch(() => ({})));
     return c.json(await cs.reopenPeriod(id(c), actor(c), c.req.param("billId"), period, b.note));
   });
 
@@ -367,12 +402,12 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   owner.post("/companies/:id/proposals/:proposalId/approve", async (c) => {
-    const b = z.object({ note: z.string().max(500).default("") }).parse(await c.req.json().catch(() => ({})));
+    const b = z.object({ note: prose(500).default("") }).parse(await c.req.json().catch(() => ({})));
     return c.json({ payment: await cs.approve(id(c), actor(c), c.req.param("proposalId"), b.note) }, 201);
   });
 
   owner.post("/companies/:id/proposals/:proposalId/reject", async (c) => {
-    const b = z.object({ note: z.string().max(500).default(""), block_payee: z.boolean().default(false) }).parse(await c.req.json().catch(() => ({})));
+    const b = z.object({ note: prose(500).default(""), block_payee: z.boolean().default(false) }).parse(await c.req.json().catch(() => ({})));
     return c.json({ proposal: await cs.reject(id(c), actor(c), c.req.param("proposalId"), b.note, b.block_payee) });
   });
 
@@ -398,7 +433,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
 
   owner.get("/companies/:id/agent-keys", async (c) => c.json({ keys: await cs.agentTokens(id(c)) }));
   owner.post("/companies/:id/agent-keys", async (c) => {
-    const b = z.object({ label: z.string().max(60).default("agent"), days: z.number().int().min(1).max(365).default(30) }).parse(await c.req.json().catch(() => ({})));
+    const b = z.object({ label: line(60).default("agent"), days: z.number().int().min(1).max(365).default(30) }).parse(await c.req.json().catch(() => ({})));
     const t = await cs.createAgentToken(id(c), actor(c), b.label, b.days);
     return c.json({ id: t.id, token: t.token, expires_at: t.expiresAt, note: "Shown once. Store it as the agent's COUNTERSIGN_AGENT_KEY." }, 201);
   });
@@ -415,6 +450,12 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   /** Read an invoice photo or PDF into a draft bill. Nothing is saved: the owner checks and submits it. */
   owner.post("/companies/:id/invoices/read", async (c) => {
     if (!invoices) throw new AppError(503, "invoice_reader_off", "Invoice reading is not configured (set ANTHROPIC_API_KEY).");
+    const now = nowMs();
+    const recent = (invoiceReads.get(id(c)) ?? []).filter((t) => t > now - 3600_000);
+    if (recent.length >= INVOICE_READS_PER_HOUR) {
+      throw new AppError(429, "too_many_requests", `At most ${INVOICE_READS_PER_HOUR} invoices an hour. Try again later, or type the bill in.`);
+    }
+    invoiceReads.set(id(c), [...recent, now]);
     const form = await c.req.formData();
     const file = form.get("file");
     if (!(file instanceof File)) throw new AppError(400, "bad_request", "Send the invoice as multipart field 'file'.");

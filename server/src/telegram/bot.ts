@@ -54,20 +54,28 @@ const REASONS: Record<string, string> = {
   agent_flagged: "The agent's check flagged it",
 };
 
+type Chat = { id: number; type?: string };
 type Update = {
   update_id: number;
-  message?: { chat: { id: number }; text?: string };
-  callback_query?: { id: string; data?: string; message?: { chat: { id: number }; message_id: number } };
+  message?: { chat: Chat; from?: { id: number }; text?: string };
+  callback_query?: { id: string; from?: { id: number }; data?: string; message?: { chat: Chat; message_id: number } };
 };
+
+/** Wrong link codes a chat may send before it has to wait. */
+export const LINK_TRIES = 5;
+const LINK_WINDOW_MS = 15 * 60 * 1000;
 
 export class CountersignBot {
   private offset = 0;
   private running = false;
+  /** When each chat last sent a wrong link code. */
+  private readonly wrongCodes = new Map<string, number[]>();
 
   constructor(
     private readonly cs: Countersign,
     private readonly tg: TelegramClient,
     private readonly appUrl: string | null = null,
+    private readonly nowMs: () => number = Date.now,
   ) {}
 
   // ------------------------------------------------------------ alerts
@@ -139,8 +147,18 @@ Top up before then, or the agent will hold these for you.`,
   // ----------------------------------------------------------- updates
 
   async handle(u: Update) {
-    if (u.message?.text) return this.onText(String(u.message.chat.id), u.message.text.trim());
-    if (u.callback_query) return this.onButton(u.callback_query);
+    if (u.message?.text) {
+      // Only a one-to-one chat with the owner. In a group, everyone in it could countersign.
+      if (u.message.chat.type !== "private" || u.message.from?.id !== u.message.chat.id) {
+        return this.tg.send(String(u.message.chat.id), "For safety I only work in a private chat with you. Open a direct chat with me and link it there.");
+      }
+      return this.onText(String(u.message.chat.id), u.message.text.trim());
+    }
+    if (u.callback_query) {
+      const q = u.callback_query;
+      if (q.message?.chat.type !== "private" || q.from?.id !== q.message.chat.id) return this.tg.answer(q.id, "Only the owner's private chat can do this.");
+      return this.onButton(q);
+    }
   }
 
   private async onText(chatId: string, text: string) {
@@ -148,8 +166,22 @@ Top up before then, or the agent will hold these for you.`,
     const command = cmd.toLowerCase().replace(/@.*$/, "");
     // "/start CODE" is what Telegram sends when the owner taps the app's t.me/<bot>?start=CODE link.
     if (command === "/link" || (command === "/start" && arg)) {
+      const now = this.nowMs();
+      const tries = (this.wrongCodes.get(chatId) ?? []).filter((t) => t > now - LINK_WINDOW_MS);
+      if (tries.length >= LINK_TRIES) return this.tg.send(chatId, "Too many wrong codes. Wait 15 minutes, then create a new code in the app.");
       const co = arg ? await this.cs.linkTelegram(arg, chatId) : null;
-      return this.tg.send(chatId, co ? `✅ Linked to <b>${esc(co.name)}</b>. Bills that need you will arrive here.` : "That code is wrong or has expired. Create a new one in the app.");
+      if (!co) {
+        this.wrongCodes.set(chatId, [...tries, now]);
+        return this.tg.send(chatId, "That code is wrong or has expired. Create a new one in the app.");
+      }
+      this.wrongCodes.delete(chatId);
+      if (co.previous_chat_id) {
+        // The chat that could countersign until now hears that it no longer can, in case this wasn't the owner.
+        await this.tg
+          .send(co.previous_chat_id, `🔁 <b>Telegram moved</b> · ${esc(co.name)}\nAlerts and countersigning for this company now go to another chat. If that wasn't you, open the app, link Telegram again, and check Activity.`)
+          .catch(() => {});
+      }
+      return this.tg.send(chatId, `✅ Linked to <b>${esc(co.name)}</b>. Bills that need you will arrive here.`);
     }
     const companies = await this.cs.companiesForChat(chatId);
     if (companies.length === 0) {

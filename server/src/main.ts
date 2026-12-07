@@ -26,6 +26,10 @@ if (env.TELEGRAM_BOT_TOKEN) {
   console.log("Telegram bot is listening.");
 }
 
+if (env.NODE_ENV === "production" && !env.WEB_ORIGIN) {
+  console.warn("WEB_ORIGIN is not set: the API answers browsers from any site. Set it to the web app's address.");
+}
+
 const anthropicConfigured = Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_PROFILE);
 const app = createApi({
   cs,

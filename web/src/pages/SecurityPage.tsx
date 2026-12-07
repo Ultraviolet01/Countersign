@@ -6,6 +6,8 @@ const SECTIONS = [
   ["who", "Who can do what"],
   ["guards", "What protects the money"],
   ["stolen", "If the agent's key is stolen"],
+  ["hostile", "Hostile input"],
+  ["telegram", "Telegram"],
   ["stricter", "The agent can only be stricter"],
   ["keys", "Keys and secrets"],
   ["limits", "Known limits"],
@@ -54,6 +56,17 @@ const ATTACKS = [
   ["Keep working after a pause, a revocation or a key rotation", "Refused: paused, 401"],
 ] as const;
 
+const HOSTILE = [
+  ["Junk or SQL in an id", "Not found: anything that isn't a record id can't exist, and every query is parameterised"],
+  ["A body that isn't JSON, or a huge one", "400, or 413 before it is read: 64 KB for JSON, 2 MB for a spreadsheet, 8 MB for an invoice"],
+  ["A zip bomb sent as a workbook", "Unpacked first with a hard 8 MB cap on what comes out, trusting the bytes, not the sizes the file claims"],
+  ["A sheet with 20,000 lines, or one bad line among good ones", "One problem; every line is checked before anything is saved"],
+  ["A right-to-left override that shows \"gnitsoH\" as \"Hosting\", zero-width spaces, a NUL byte", "Refused in names, memos and notes. Accented Nigerian names are fine"],
+  ["Companies, payees or bills without end", "At most 20 companies per account, 1,000 payees and 5,000 bills per company"],
+  ["Reading invoices in a loop to run up the model bill", "At most 30 reads per company per hour"],
+  ["Countersigning from the app and Telegram at the same moment", "One payment; the other is told it's already approved"],
+] as const;
+
 export default function SecurityPage() {
   return (
     <DocPage
@@ -89,6 +102,24 @@ export default function SecurityPage() {
           <tbody>{ATTACKS.map(([a, b]) => <tr key={a}><td>{a}</td><td>{b}</td></tr>)}</tbody>
         </table>
         <p className="dp-note">At the end of the suite, only the payments the rules allowed have left the account. The worst a stolen key can do is pay your own listed bills, to your own payees, at their listed amounts, inside your limits. Hire a new key and the old one stops. Run it yourself: <Code path="server/test/attacks.test.ts">attacks.test.ts</Code>.</p>
+      </Sec>
+
+      <Sec id="hostile" title="Hostile input">
+        <p>Bad input gets a clear refusal, never a server error, and leaves nothing behind.</p>
+        <table className="dp-table">
+          <thead><tr><th>The attack</th><th>What happens</th></tr></thead>
+          <tbody>{HOSTILE.map(([a, b]) => <tr key={a}><td>{a}</td><td>{b}</td></tr>)}</tbody>
+        </table>
+        <p className="dp-note">Every answer carries security headers and money data is never cached. The web app runs under a Content-Security-Policy that lets only its own scripts run. Tests: <Code path="server/test/hardening.test.ts">hardening.test.ts</Code>.</p>
+      </Sec>
+
+      <Sec id="telegram" title="Telegram">
+        <ul className="dp-list">
+          <li><b>Private chats only.</b> The bot won't link a group, and a button counts only when the chat's own user taps it. In a group, everyone could countersign.</li>
+          <li><b>Hard-to-guess codes.</b> Ten characters (50 bits), valid 15 minutes, used once. A new code cancels the earlier ones.</li>
+          <li><b>Guessing is cut off.</b> After 5 wrong codes a chat waits 15 minutes, even if its next code is right.</li>
+          <li><b>A moved link is announced.</b> If the company's Telegram moves to another chat, the old chat is told.</li>
+        </ul>
       </Sec>
 
       <Sec id="stricter" title="The agent can only be stricter">

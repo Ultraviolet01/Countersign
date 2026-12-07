@@ -253,11 +253,11 @@ test("Telegram: /pause makes things stricter, /forecast reads ahead, alerts are 
   const tg = { send: async (_c: string, text: string) => void sent.push(text), call: async () => [], edit: async () => {}, answer: async () => {} } as unknown as TelegramClient;
   const bot = new CountersignBot(cs, tg, "https://app.example");
 
-  await bot.handle({ update_id: 1, message: { chat: { id: 42 }, text: "/forecast" } });
+  await bot.handle({ update_id: 1, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: "/forecast" } });
   assert.match(sent.at(-1)!, /Under your cash buffer on 2026-12-20/);
-  await bot.handle({ update_id: 2, message: { chat: { id: 42 }, text: "/pause" } });
+  await bot.handle({ update_id: 2, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: "/pause" } });
   assert.equal((await cs.company(co.id)).paused, true);
-  await bot.handle({ update_id: 3, message: { chat: { id: 42 }, text: "/unpause" } });
+  await bot.handle({ update_id: 3, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: "/unpause" } });
   assert.equal((await cs.company(co.id)).paused, true); // only the app can unpause
 
   await bot.notify(co.id, { type: "agent_key_expired", tokenId: "x", label: "agent", expiresAt: new Date("2027-01-09T00:00:00Z") });

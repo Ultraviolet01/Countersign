@@ -142,13 +142,13 @@ test("Telegram: link, alert, countersign with a second tap, reject and block; st
   const tok = await cs.createAgentToken(co.id, "owner:u1");
 
   const code = await cs.createTelegramLinkCode(co.id, "owner:u1");
-  await bot.handle({ update_id: 1, message: { chat: { id: 42 }, text: `/link ${code}` } });
+  await bot.handle({ update_id: 1, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: `/link ${code}` } });
   assert.match(sent.at(-1)!.body.text, /Linked to <b>Kora &lt;Studio&gt;<\/b>/);
   // the app's t.me/<bot>?start=CODE link arrives as "/start CODE" and links too; a bare /start just says hello
   const code2 = await cs.createTelegramLinkCode(co.id, "owner:u1");
-  await bot.handle({ update_id: 2, message: { chat: { id: 42 }, text: `/start ${code2}` } });
+  await bot.handle({ update_id: 2, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: `/start ${code2}` } });
   assert.match(sent.at(-1)!.body.text, /Linked to/);
-  await bot.handle({ update_id: 3, message: { chat: { id: 44 }, text: "/start" } });
+  await bot.handle({ update_id: 3, message: { chat: { id: 44, type: "private" }, from: { id: 44 }, text: "/start" } });
   assert.match(sent.at(-1)!.body.text, /send me the code/);
 
   const prop = await cs.agentPropose(co.id, tok.id, bill.id, 0, "Above your limit");
@@ -160,15 +160,15 @@ test("Telegram: link, alert, countersign with a second tap, reject and block; st
   assert.equal(alert.rows[0][0].callback_data, `ap:${prop.id}`);
 
   // a stranger's chat cannot press the buttons
-  await bot.handle({ update_id: 2, callback_query: { id: "q0", data: `cf:${prop.id}`, message: { chat: { id: 99 }, message_id: 7 } } });
+  await bot.handle({ update_id: 2, callback_query: { id: "q0", from: { id: 99 }, data: `cf:${prop.id}`, message: { chat: { id: 99, type: "private" }, message_id: 7 } } });
   assert.equal(sent.at(-1)!.body.text, "That request is not available.");
   assert.equal((await cs.payments(co.id)).length, 0);
 
   // first tap asks again; second tap pays
-  await bot.handle({ update_id: 3, callback_query: { id: "q1", data: `ap:${prop.id}`, message: { chat: { id: 42 }, message_id: 7 } } });
+  await bot.handle({ update_id: 3, callback_query: { id: "q1", from: { id: 42 }, data: `ap:${prop.id}`, message: { chat: { id: 42, type: "private" }, message_id: 7 } } });
   assert.match(sent.at(-1)!.body.text, /Pay Adeola Properties ₦1,200,000 now\?/);
   assert.equal((await cs.payments(co.id)).length, 0);
-  await bot.handle({ update_id: 4, callback_query: { id: "q2", data: `cf:${prop.id}`, message: { chat: { id: 42 }, message_id: 7 } } });
+  await bot.handle({ update_id: 4, callback_query: { id: "q2", from: { id: 42 }, data: `cf:${prop.id}`, message: { chat: { id: 42, type: "private" }, message_id: 7 } } });
   assert.match(sent.at(-1)!.body.text, /Countersigned/);
   const [pm] = await cs.payments(co.id);
   assert.equal(pm!.paid_by, "owner");
@@ -179,17 +179,17 @@ test("Telegram: link, alert, countersign with a second tap, reject and block; st
   const b2 = await cs.addBill(co.id, "owner:u1", { payeeId: scam.id, amount: 5_000_000, firstDue: new Date("2026-12-10T00:00:00Z") });
   const p2 = await cs.agentPropose(co.id, tok.id, b2.id, 0, "New bank details");
   assert.match(sent.at(-1)!.body.text, /The bank says this account belongs to <b>CHINEDU OKAFOR<\/b>/);
-  await bot.handle({ update_id: 5, callback_query: { id: "q3", data: `bk:${p2.id}`, message: { chat: { id: 42 }, message_id: 8 } } });
+  await bot.handle({ update_id: 5, callback_query: { id: "q3", from: { id: 42 }, data: `bk:${p2.id}`, message: { chat: { id: 42, type: "private" }, message_id: 8 } } });
   assert.match(sent.at(-1)!.body.text, /Rejected and payee blocked/);
   assert.equal((await cs.payees(co.id)).find((p) => p.id === scam.id)!.status, "blocked");
 
   // pressing an old button again changes nothing
-  await bot.handle({ update_id: 6, callback_query: { id: "q4", data: `cf:${p2.id}`, message: { chat: { id: 42 }, message_id: 8 } } });
+  await bot.handle({ update_id: 6, callback_query: { id: "q4", from: { id: 42 }, data: `cf:${p2.id}`, message: { chat: { id: 42, type: "private" }, message_id: 8 } } });
   assert.equal((await cs.payments(co.id)).length, 1);
 
-  await bot.handle({ update_id: 7, message: { chat: { id: 42 }, text: "/pending" } });
+  await bot.handle({ update_id: 7, message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text: "/pending" } });
   assert.equal(sent.at(-1)!.body.text, "Nothing is waiting for you. ✅");
-  await bot.handle({ update_id: 8, message: { chat: { id: 77 }, text: "/balance" } });
+  await bot.handle({ update_id: 8, message: { chat: { id: 77, type: "private" }, from: { id: 77 }, text: "/balance" } });
   assert.match(sent.at(-1)!.body.text, /\/link CODE/);
   assert.equal(esc("<b>&"), "&lt;b&gt;&amp;");
 });

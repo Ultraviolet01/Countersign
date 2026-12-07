@@ -138,7 +138,7 @@ export default function Docs() {
 
       <Sec id="check" title="Check it">
         <ul className="dp-list">
-          <li><b>Everything:</b> <code>cd server && npm run verify</code>, the typecheck and 74 tests. CI runs it on each push, builds the web app, and builds and starts the Docker image.</li>
+          <li><b>Everything:</b> <code>cd server && npm run verify</code>, the typecheck and 87 tests. CI runs it on each push, builds the web app, and builds and starts the Docker image.</li>
           <li><b>A stolen agent key:</b> <Code path="server/test/attacks.test.ts">attacks.test.ts</Code>, fifteen groups of attacks through the real HTTP API, all refused.</li>
           <li><b>The rules:</b> <Code path="server/test/fuzz.test.ts">fuzz.test.ts</Code>, over 3,000 random cases. Set <code>FUZZ_SEED</code> to replay a run.</li>
         </ul>

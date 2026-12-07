@@ -66,7 +66,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 74 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 87 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
@@ -207,6 +207,7 @@ Amounts are real numbers formatted in naira, dates are real dates, and text from
 
 - **Attacks with a stolen agent key** ([`attacks.test.ts`](server/test/attacks.test.ts)). Fifteen groups of attacks through the real HTTP API, all refused. Afterwards only the payments the rules allowed have left the account.
 - **Randomised checks** ([`fuzz.test.ts`](server/test/fuzz.test.ts)). Over 3,000 random cases: whenever the rules say "pay", every limit holds, and making any setting stricter never turns a "no" into a "pay".
+- **Hostile input** ([`hardening.test.ts`](server/test/hardening.test.ts)). Junk ids, broken JSON, oversized bodies, a zip bomb dressed as a workbook, hidden characters that disguise a name, spam, and Telegram group chats and code guessing: all refused cleanly.
 - **The injection guard.** Instructions disguised with lookalike letters, fullwidth text, leetspeak, dotted spelling or a phrase split across two fields are caught, and ordinary bills pass.
 
 Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).

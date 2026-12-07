@@ -2,6 +2,7 @@
  * Bills in from a spreadsheet: an Excel workbook (.xlsx) or a CSV file.
  * (Reports go out as Excel: see report.ts.)
  */
+import { inflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
 import { bankCodeFor } from "./banks.ts";
 import { badRequest } from "./errors.ts";
@@ -13,7 +14,7 @@ export function parseCsv(text: string): string[][] {
   let row: string[] = [];
   let field = "";
   let quoted = false;
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
   for (let i = 0; i < src.length; i++) {
     const ch = src[i]!;
     if (quoted) {
@@ -53,8 +54,66 @@ export function billsFromCsv(text: string) {
   return billsFromTable(parseCsv(text));
 }
 
+/** A bill import never needs more than this once unpacked; a real 50-line workbook is under 100 KB. */
+export const MAX_UNPACKED_BYTES = 8 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 300;
+/** At most this many lines are looked at; the import takes 50. */
+export const MAX_TABLE_ROWS = 50;
+
+/**
+ * An .xlsx file is a zip. A small zip can unpack to gigabytes (a "zip bomb")
+ * and ExcelJS would unpack all of it into memory. So unpack every entry here
+ * first, with a hard cap on the output, trusting the bytes rather than the
+ * sizes the file claims. Throws a bad request if the file is too big inside.
+ */
+export function checkZip(bytes: Uint8Array) {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const notXlsx = () => badRequest("That file is not an Excel (.xlsx) workbook");
+  // End of central directory: the last 22 bytes, plus up to 64 KB of comment.
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw notXlsx();
+  const entries = buf.readUInt16LE(eocd + 10);
+  let at = buf.readUInt32LE(eocd + 16);
+  if (entries > MAX_ZIP_ENTRIES) throw badRequest("That workbook has too many parts");
+  let budget = MAX_UNPACKED_BYTES;
+  for (let n = 0; n < entries; n++) {
+    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) throw notXlsx();
+    const method = buf.readUInt16LE(at + 10);
+    const compressed = buf.readUInt32LE(at + 20);
+    const nameLen = buf.readUInt16LE(at + 28);
+    const extraLen = buf.readUInt16LE(at + 30);
+    const commentLen = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    at += 46 + nameLen + extraLen + commentLen;
+    if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw notXlsx();
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + compressed);
+    if (data.length !== compressed) throw notXlsx();
+    let size: number;
+    if (method === 0) size = compressed;
+    else if (method === 8) {
+      try {
+        size = inflateRawSync(data, { maxOutputLength: budget + 1 }).length;
+      } catch (e) {
+        if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || e instanceof RangeError) throw tooBig();
+        throw notXlsx();
+      }
+    } else throw notXlsx();
+    budget -= size;
+    if (budget < 0) throw tooBig();
+  }
+}
+const tooBig = () => badRequest(`That workbook is too large once unpacked (over ${MAX_UNPACKED_BYTES / 1024 / 1024} MB). Import up to 50 bills at a time.`);
+
 /** The first worksheet of an Excel file, as text cells. Dates become YYYY-MM-DD. */
 export async function tableFromXlsx(bytes: Uint8Array): Promise<string[][]> {
+  checkZip(bytes);
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(Buffer.from(bytes) as unknown as ArrayBuffer);
@@ -66,7 +125,7 @@ export async function tableFromXlsx(bytes: Uint8Array): Promise<string[][]> {
   const rows: string[][] = [];
   ws.eachRow({ includeEmpty: false }, (row) => {
     const cells: string[] = [];
-    for (let i = 1; i <= ws.columnCount; i++) cells.push(cellText(row.getCell(i).value));
+    for (let i = 1; i <= Math.min(ws.columnCount, 50); i++) cells.push(cellText(row.getCell(i).value));
     rows.push(cells);
   });
   return rows.filter((r) => r.some((c) => c.trim() !== ""));
@@ -88,6 +147,7 @@ function cellText(v: ExcelJS.CellValue): string {
 export function billsFromTable(table: string[][]): { rows: BillImportRow[]; problems: string[] } {
   const [head, ...body] = table;
   if (!head) return { rows: [], problems: ["The file is empty"] };
+  if (body.length > MAX_TABLE_ROWS) return { rows: [], problems: [`The file has ${body.length} lines; import at most ${MAX_TABLE_ROWS} bills at a time`] };
   const cols = head.map((h) => h.trim().toLowerCase().replace(/[\s-]+/g, "_"));
   const at = (names: string[]) => cols.findIndex((c) => names.includes(c));
   const idx = {

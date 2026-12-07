@@ -6,6 +6,14 @@ import { checks, decide, naira, type Decision, type Limits, type PolicyInput } f
 import { TransferRejected, type Provider, type TransferStatus } from "./providers/types.ts";
 import type { ReportData } from "./report.ts";
 import { dueAt, periodsBetween, type Schedule } from "./schedule.ts";
+import { hasHidden, isUuid } from "./text.ts";
+
+export { isUuid };
+
+/** Ceilings that stop one account from filling the database. Far above any real small business. */
+export const MAX_COMPANIES_PER_OWNER = 20;
+export const MAX_PAYEES = 1000;
+export const MAX_BILLS = 5000;
 
 // ------------------------------------------------------------------ rows
 
@@ -119,7 +127,10 @@ export class Countersign {
   // ============================================================ companies
 
   async createCompany(ownerUserId: string, ownerEmail: string | null, name: string, limits: Limits): Promise<Company> {
+    if (hasHidden(name)) throw badRequest("Remove hidden or control characters from the name");
     return this.db.tx(async (sql) => {
+      const [n] = await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM companies WHERE owner_user_id = $1`, [ownerUserId]);
+      if (n!.n >= MAX_COMPANIES_PER_OWNER) throw conflict("too_many_companies", `One account can have at most ${MAX_COMPANIES_PER_OWNER} companies.`);
       const [c] = await sql.query<Company>(
         `INSERT INTO companies (name, owner_user_id, owner_email, per_payment_cap, daily_cap, cash_buffer)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
@@ -201,6 +212,8 @@ export class Countersign {
     const bankCode = input.bankCode.trim();
     const accountNumber = input.accountNumber.trim();
     if (!displayName) throw badRequest("Payee name is required");
+    if (displayName.length > 120) throw badRequest("Payee name is too long");
+    if (hasHidden(displayName)) throw badRequest("Remove hidden or control characters from the payee name");
     if (!/^\d{10}$/.test(accountNumber)) throw badRequest("Account number must be 10 digits (NUBAN)");
     if (!/^\d{3,6}$/.test(bankCode)) throw badRequest("Bank code must be 3 to 6 digits");
 
@@ -218,6 +231,7 @@ export class Countersign {
     }
 
     const others = await this.db.query<Payee>(`SELECT * FROM payees WHERE company_id = $1`, [companyId]);
+    if (others.length >= MAX_PAYEES) throw conflict("too_many_payees", `A company can have at most ${MAX_PAYEES} payees.`);
     for (const o of others) {
       const sameAccount = o.bank_code === bankCode && o.account_number === accountNumber;
       if (!sameAccount && looksAlike(o.display_name, displayName)) {
@@ -249,6 +263,7 @@ export class Countersign {
   }
 
   async setPayeeStatus(companyId: string, actor: Actor, payeeId: string, status: PayeeStatus, acknowledgeNameMismatch = false) {
+    if (!isUuid(payeeId)) throw notFound("Payee");
     return this.db.tx(async (sql) => {
       const [p] = await sql.query<Payee>(
         `UPDATE payees SET status = $3,
@@ -282,11 +297,17 @@ export class Countersign {
     input: { payeeId: string; amount: number; firstDue: Date; intervalMonths?: number; periods?: number | null; memo?: string; critical?: boolean; source?: string },
   ): Promise<Bill> {
     if (!Number.isInteger(input.amount) || input.amount <= 0) throw badRequest("Amount must be a positive number of kobo");
+    if (!isUuid(input.payeeId)) throw notFound("Payee");
+    if (hasHidden(input.memo ?? "")) throw badRequest("Remove hidden or control characters from the memo");
+    const due = input.firstDue.getTime();
+    if (!(due >= Date.UTC(2000, 0, 1) && due < Date.UTC(2101, 0, 1))) throw badRequest("The first due date must be between 2000 and 2100");
     const interval = input.intervalMonths ?? 0;
     const periods = interval === 0 ? null : (input.periods ?? null);
     return this.db.tx(async (sql) => {
       const [payee] = await sql.query<Payee>(`SELECT * FROM payees WHERE id = $1 AND company_id = $2`, [input.payeeId, companyId]);
       if (!payee) throw notFound("Payee");
+      const [n] = await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM bills WHERE company_id = $1`, [companyId]);
+      if (n!.n >= MAX_BILLS) throw conflict("too_many_bills", `A company can have at most ${MAX_BILLS} bills.`);
       const [b] = await sql.query<Bill>(
         `INSERT INTO bills (company_id, payee_id, amount, first_due, interval_months, periods, memo, critical, source)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
@@ -300,6 +321,7 @@ export class Countersign {
   }
 
   async cancelBill(companyId: string, actor: Actor, billId: string) {
+    if (!isUuid(billId)) throw notFound("Bill");
     return this.db.tx(async (sql) => {
       const [b] = await sql.query<Bill>(`UPDATE bills SET active = false WHERE id = $1 AND company_id = $2 RETURNING *`, [billId, companyId]);
       if (!b) throw notFound("Bill");
@@ -514,6 +536,12 @@ export class Countersign {
         const [bill] = await sql.query<Bill>(`SELECT * FROM bills WHERE id = $1`, [p.bill_id]);
         await sql.query(`UPDATE payees SET status = 'blocked' WHERE id = $1`, [bill!.payee_id]);
         await audit(sql, companyId, actor, "payee_blocked", { payeeId: bill!.payee_id, via: "reject" });
+        // Like blocking in Rules: the payee's other open proposals can never be paid now, so close them.
+        await sql.query(
+          `UPDATE proposals SET status = 'closed', decided_by = $3, decision_note = 'payee blocked', decided_at = now()
+           WHERE company_id = $1 AND status = 'open' AND id <> $4 AND bill_id IN (SELECT id FROM bills WHERE payee_id = $2)`,
+          [companyId, bill!.payee_id, actor, p.id],
+        );
       }
       return out!;
     });
@@ -786,6 +814,13 @@ export class Countersign {
       if (!Number.isInteger(r.amount) || r.amount <= 0) problems.push(`Row ${n}: amount must be positive`);
       if (Number.isNaN(r.firstDue.getTime())) problems.push(`Row ${n}: due date is not a date`);
       if (![0, 1, 3, 6, 12].includes(r.intervalMonths)) problems.push(`Row ${n}: repeat must be 0, 1, 3, 6 or 12 months`);
+      // Everything addPayee and addBill would refuse is caught here, before anything is saved.
+      if (r.payeeName.trim().length > 120) problems.push(`Row ${n}: payee name is too long`);
+      if (hasHidden(r.payeeName) || hasHidden(r.memo)) problems.push(`Row ${n}: remove hidden or control characters`);
+      const due = r.firstDue.getTime();
+      if (!Number.isNaN(due) && !(due >= Date.UTC(2000, 0, 1) && due < Date.UTC(2101, 0, 1))) problems.push(`Row ${n}: due date must be between 2000 and 2100`);
+      if (r.periods !== null && !(Number.isInteger(r.periods) && r.periods > 0 && r.periods <= 1200)) problems.push(`Row ${n}: periods must be 1 to 1200`);
+      if (r.amount > 1e14) problems.push(`Row ${n}: amount is too large`);
     });
     if (problems.length) throw badRequest("Some rows are not valid", { problems });
 
@@ -867,8 +902,15 @@ export class Countersign {
 
   // ============================================================= telegram
 
+  /**
+   * A one-time code that links a Telegram chat, which can then countersign.
+   * Ten characters from 32 (50 bits), valid 15 minutes; a new code cancels the
+   * company's earlier unused ones.
+   */
   async createTelegramLinkCode(companyId: string, actor: Actor) {
-    const code = randomBytes(4).toString("hex").toUpperCase();
+    const bytes = randomBytes(10);
+    const code = Array.from(bytes, (b) => LINK_ALPHABET[b % 32]).join("");
+    await this.db.query(`UPDATE telegram_links SET expires_at = $2 WHERE company_id = $1 AND used_at IS NULL AND expires_at > $2`, [companyId, this.now()]);
     await this.db.query(`INSERT INTO telegram_links (code, company_id, expires_at) VALUES ($1, $2, $3)`, [
       code, companyId, new Date(this.now().getTime() + 15 * 60 * 1000),
     ]);
@@ -876,16 +918,20 @@ export class Countersign {
     return code;
   }
 
-  async linkTelegram(code: string, chatId: string): Promise<Company | null> {
+  /** Link a chat with a code. Returns the company and the chat it was linked to before, if another. */
+  async linkTelegram(code: string, chatId: string): Promise<(Company & { previous_chat_id: string | null }) | null> {
+    if (!/^[0-9A-Za-z]{4,32}$/.test(code.trim())) return null;
     return this.db.tx(async (sql) => {
       const [link] = await sql.query<{ company_id: string }>(
         `UPDATE telegram_links SET used_at = now() WHERE code = $1 AND used_at IS NULL AND expires_at > $2 RETURNING company_id`,
         [code.trim().toUpperCase(), this.now()],
       );
       if (!link) return null;
+      const [before] = await sql.query<Company>(`SELECT * FROM companies WHERE id = $1 FOR UPDATE`, [link.company_id]);
+      const previous = before!.telegram_chat_id && before!.telegram_chat_id !== chatId ? before!.telegram_chat_id : null;
       const [c] = await sql.query<Company>(`UPDATE companies SET telegram_chat_id = $2 WHERE id = $1 RETURNING *`, [link.company_id, chatId]);
-      await audit(sql, link.company_id, `telegram:${chatId}`, "telegram_linked", {});
-      return c!;
+      await audit(sql, link.company_id, `telegram:${chatId}`, "telegram_linked", previous ? { replacedChat: true } : {});
+      return { ...c!, previous_chat_id: previous };
     });
   }
 
@@ -940,6 +986,8 @@ export interface BillImportRow {
 
 /** At most this many bills in one import, like a page of a spreadsheet. */
 export const MAX_IMPORT_ROWS = 50;
+/** Crockford's base32: no I, L, O or U, so a code read aloud or copied by hand can't be mistaken. */
+const LINK_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const DAY_MS = 24 * 3600 * 1000;
 
 // -------------------------------------------------------------- helpers
@@ -984,4 +1032,3 @@ const toAccount = (p: Payee) => ({
 const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 export const maskAccount = (n: string) => "******" + n.slice(-4);
-export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
