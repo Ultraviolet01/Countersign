@@ -1,0 +1,232 @@
+/**
+ * Telegram: where the owner countersigns. A chat is linked to a company with
+ * a one-time code the signed-in owner creates in the app, so only the
+ * owner's chat can approve. Every approval asks once more before money moves.
+ */
+import { naira } from "../policy.ts";
+import type { Countersign, NotifyEvent, Proposal } from "../service.ts";
+
+type Button = { text: string; callback_data?: string; url?: string };
+
+export class TelegramClient {
+  constructor(
+    private readonly token: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async call<T = unknown>(method: string, body: Record<string, unknown>): Promise<T> {
+    const res = await this.fetchImpl(`https://api.telegram.org/bot${this.token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json()) as { ok: boolean; result: T; description?: string };
+    if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
+    return json.result;
+  }
+
+  send(chatId: string, text: string, rows?: Button[][]) {
+    return this.call("sendMessage", { chat_id: chatId, text, parse_mode: "HTML", reply_markup: rows ? { inline_keyboard: rows } : undefined });
+  }
+
+  edit(chatId: string, messageId: number, text: string, rows?: Button[][]) {
+    return this.call("editMessageText", { chat_id: chatId, message_id: messageId, text, parse_mode: "HTML", reply_markup: { inline_keyboard: rows ?? [] } });
+  }
+
+  answer(callbackId: string, text?: string) {
+    return this.call("answerCallbackQuery", { callback_query_id: callbackId, text });
+  }
+}
+
+/** Escape text for Telegram's HTML mode. Payee names and notes come from invoices. */
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const REASONS: Record<string, string> = {
+  new_payee: "New payee you have not approved",
+  name_mismatch: "Bank's name on the account does not match",
+  over_per_payment_cap: "Over your per-payment limit",
+  over_daily_cap: "Over your daily limit",
+  too_many_payments: "Too many payments today",
+  unusual_amount: "Much higher than usual for this payee",
+  insufficient_balance: "Not enough money in the account",
+  below_cash_buffer: "Would go below your cash buffer",
+  agent_flagged: "The agent's check flagged it",
+};
+
+type Update = {
+  update_id: number;
+  message?: { chat: { id: number }; text?: string };
+  callback_query?: { id: string; data?: string; message?: { chat: { id: number }; message_id: number } };
+};
+
+export class CountersignBot {
+  private offset = 0;
+  private running = false;
+
+  constructor(
+    private readonly cs: Countersign,
+    private readonly tg: TelegramClient,
+    private readonly appUrl: string | null = null,
+  ) {}
+
+  // ------------------------------------------------------------ alerts
+
+  /** Plug into Countersign's `notify`. */
+  notify = async (companyId: string, ev: NotifyEvent) => {
+    const company = await this.cs.company(companyId);
+    if (!company.telegram_chat_id) return;
+    if (ev.type === "proposal") {
+      const p = (await this.cs.proposals(companyId)).find((x) => x.id === ev.proposalId);
+      if (p) await this.sendProposal(company.telegram_chat_id, company.name, p);
+    } else {
+      const pm = (await this.cs.payments(companyId)).find((x) => x.id === ev.paymentId);
+      if (pm) {
+        await this.tg.send(
+          company.telegram_chat_id,
+          `❌ <b>Payment failed</b> · ${esc(company.name)}\n${esc(pm.payee_name)} · ${naira(pm.amount)}\n${esc(pm.failure_reason ?? pm.provider_status ?? "")}\nThe bill is free to pay again.`,
+        );
+      }
+    }
+  };
+
+  private proposalText(companyName: string, p: Awaited<ReturnType<Countersign["proposals"]>>[number]) {
+    const lines = [
+      `✍️ <b>Countersign needed</b> · ${esc(companyName)}`,
+      ``,
+      `<b>${esc(p.payee_name)}</b> · ${naira(p.amount)}`,
+      p.memo ? esc(p.memo) : "",
+      ``,
+      `<b>Why it waits for you:</b> ${esc(REASONS[p.reason_code] ?? p.reason_code)}`,
+      p.note ? `<i>${esc(p.note)}</i>` : "",
+    ];
+    if (p.resolved_name && p.name_check !== "match") {
+      lines.push(``, `⚠️ The bank says this account belongs to <b>${esc(p.resolved_name)}</b>.`);
+    }
+    return lines.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
+  }
+
+  private async sendProposal(chatId: string, companyName: string, p: Awaited<ReturnType<Countersign["proposals"]>>[number]) {
+    await this.tg.send(chatId, this.proposalText(companyName, p), [
+      [{ text: `✍️ Countersign ${naira(p.amount)}`, callback_data: `ap:${p.id}` }],
+      [
+        { text: "Reject", callback_data: `rj:${p.id}` },
+        { text: "Reject and block payee", callback_data: `bk:${p.id}` },
+      ],
+    ]);
+  }
+
+  // ----------------------------------------------------------- updates
+
+  async handle(u: Update) {
+    if (u.message?.text) return this.onText(String(u.message.chat.id), u.message.text.trim());
+    if (u.callback_query) return this.onButton(u.callback_query);
+  }
+
+  private async onText(chatId: string, text: string) {
+    const [cmd = "", arg = ""] = text.split(/\s+/, 2);
+    const command = cmd.toLowerCase().replace(/@.*$/, "");
+    if (command === "/link") {
+      const co = arg ? await this.cs.linkTelegram(arg, chatId) : null;
+      return this.tg.send(chatId, co ? `✅ Linked to <b>${esc(co.name)}</b>. Bills that need you will arrive here.` : "That code is wrong or has expired. Create a new one in the app.");
+    }
+    const companies = await this.cs.companiesForChat(chatId);
+    if (companies.length === 0) {
+      return this.tg.send(chatId, "Hi, I'm Countersign. Your agent pays your bills inside your limits, and anything else comes here for you to countersign.\n\nTo start, open the app, go to Settings, Telegram, and send me the code: <code>/link CODE</code>");
+    }
+    if (command === "/balance") {
+      const bal = await this.cs.balance();
+      return this.tg.send(chatId, `💰 Balance: <b>${naira(bal)}</b>`);
+    }
+    if (command === "/pending") {
+      let any = false;
+      for (const co of companies) {
+        for (const p of await this.cs.proposals(co.id, "open")) {
+          any = true;
+          await this.sendProposal(chatId, co.name, p);
+        }
+      }
+      return any ? undefined : this.tg.send(chatId, "Nothing is waiting for you. ✅");
+    }
+    if (command === "/due") {
+      const lines: string[] = [];
+      for (const co of companies) {
+        for (const it of await this.cs.due(co.id, 14)) {
+          lines.push(`${it.dueAt.toISOString().slice(0, 10)} · ${esc(it.payee.display_name)} · ${naira(it.bill.amount)} · ${esc(it.decision.message)}`);
+        }
+      }
+      return this.tg.send(chatId, lines.length ? `<b>Next 14 days</b>\n${lines.join("\n")}` : "No bills due in the next 14 days.");
+    }
+    return this.tg.send(chatId, "Commands: /pending, /due, /balance");
+  }
+
+  private async onButton(q: NonNullable<Update["callback_query"]>) {
+    const chatId = String(q.message?.chat.id ?? "");
+    const messageId = q.message?.message_id ?? 0;
+    const [action, id = ""] = (q.data ?? "").split(":", 2);
+    const found = await this.findForChat(chatId, id);
+    if (!found) return this.tg.answer(q.id, "That request is not available.");
+    const { companyId, companyName, proposal } = found;
+    const actor = `telegram:${chatId}`;
+    if (proposal.status !== "open") {
+      await this.tg.answer(q.id, `Already ${proposal.status}.`);
+      return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n<b>Already ${proposal.status}.</b>`);
+    }
+    try {
+      if (action === "ap") {
+        // One more tap before money moves.
+        await this.tg.answer(q.id);
+        return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n<b>Pay ${esc(proposal.payee_name)} ${naira(proposal.amount)} now?</b>`, [
+          [{ text: `Yes, pay ${naira(proposal.amount)}`, callback_data: `cf:${proposal.id}` }],
+          [{ text: "Not now", callback_data: `bx:${proposal.id}` }],
+        ]);
+      }
+      if (action === "cf") {
+        const pay = await this.cs.approve(companyId, actor, proposal.id, "Countersigned on Telegram");
+        await this.tg.answer(q.id, "Countersigned");
+        return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n✅ <b>Countersigned.</b> Payment ${pay.status === "failed" ? "failed: " + esc(pay.failure_reason ?? "") : "sent"}.`);
+      }
+      if (action === "bx") {
+        await this.tg.answer(q.id);
+        return this.sendProposal(chatId, companyName, proposal).then(() => this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\nStill waiting for you.`));
+      }
+      if (action === "rj" || action === "bk") {
+        await this.cs.reject(companyId, actor, proposal.id, action === "bk" ? "Rejected and payee blocked on Telegram" : "Rejected on Telegram", action === "bk");
+        await this.tg.answer(q.id, action === "bk" ? "Rejected, payee blocked" : "Rejected");
+        return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n🚫 <b>Rejected${action === "bk" ? " and payee blocked" : ""}.</b> Nothing was paid.`);
+      }
+      return this.tg.answer(q.id);
+    } catch (e) {
+      return this.tg.answer(q.id, (e as Error).message.slice(0, 190));
+    }
+  }
+
+  private async findForChat(chatId: string, proposalId: string) {
+    for (const co of await this.cs.companiesForChat(chatId)) {
+      const p = (await this.cs.proposals(co.id)).find((x) => x.id === proposalId);
+      if (p) return { companyId: co.id, companyName: co.name, proposal: p as Proposal & typeof p };
+    }
+    return null;
+  }
+
+  // ----------------------------------------------------------- polling
+
+  async start() {
+    this.running = true;
+    while (this.running) {
+      try {
+        const updates = await this.tg.call<Update[]>("getUpdates", { offset: this.offset, timeout: 30, allowed_updates: ["message", "callback_query"] });
+        for (const u of updates) {
+          this.offset = u.update_id + 1;
+          await this.handle(u).catch((e) => console.error("telegram update failed:", (e as Error).message));
+        }
+      } catch (e) {
+        console.error("telegram poll failed:", (e as Error).message);
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+  }
+
+  stop() {
+    this.running = false;
+  }
+}

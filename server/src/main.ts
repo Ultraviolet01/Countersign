@@ -1,0 +1,44 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { serve } from "@hono/node-server";
+import { createApi } from "./api.ts";
+import { ownerVerifierFromEnv } from "./auth.ts";
+import { embedded, migrate, postgres, type Db } from "./db/index.ts";
+import { ClaudeInvoiceReader } from "./invoices.ts";
+import { providerFromEnv } from "./providers/index.ts";
+import { Countersign, type NotifyEvent } from "./service.ts";
+import { CountersignBot, TelegramClient } from "./telegram/bot.ts";
+
+const env = process.env;
+const db: Db = env.DATABASE_URL ? postgres(env.DATABASE_URL) : await embedded();
+if (!env.DATABASE_URL) console.warn("No DATABASE_URL: using an in-memory database. Data is lost on restart.");
+await migrate(db);
+
+let bot: CountersignBot | null = null;
+const notify = async (companyId: string, ev: NotifyEvent) => {
+  await bot?.notify(companyId, ev);
+};
+const provider = providerFromEnv();
+const cs = new Countersign(db, provider, () => new Date(), notify);
+
+if (env.TELEGRAM_BOT_TOKEN) {
+  bot = new CountersignBot(cs, new TelegramClient(env.TELEGRAM_BOT_TOKEN), env.WEB_ORIGIN?.split(",")[0] ?? null);
+  void bot.start();
+  console.log("Telegram bot is listening.");
+}
+
+const anthropicConfigured = Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_PROFILE);
+const app = createApi({
+  cs,
+  verifyOwner: ownerVerifierFromEnv(),
+  invoices: anthropicConfigured ? new ClaudeInvoiceReader(new Anthropic()) : undefined,
+  webOrigin: env.WEB_ORIGIN,
+});
+
+// Check pending transfers with the provider every minute, in case a webhook is missed.
+setInterval(() => {
+  cs.reconcile(60_000).catch((e) => console.error("reconcile failed:", (e as Error).message));
+}, 60_000);
+
+const port = Number(env.PORT ?? 8787);
+serve({ fetch: app.fetch, port });
+console.log(`Countersign API on :${port} (payouts: ${provider.name})`);
