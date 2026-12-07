@@ -30,7 +30,7 @@ Countersign protects a company from two things: an agent that is fooled (by a fa
 | Not early, not stale | A period can't be paid more than 3 days before it's due. One more than 30 days overdue goes to the owner | `not_due_yet`, `long_overdue` in [`policy.ts`](../server/src/policy.ts) |
 | Rejected stays rejected | A bill period the owner rejected is refused, for payment and for a new proposal, until the owner reopens it. The agent can't nag | `owner_rejected` |
 | Blocklist wins | A blocked payee is refused for the agent and on the owner's countersignature alike. Blocking closes the payee's open proposals | `payee_blocked`, [`approve`](../server/src/service.ts) |
-| Approved payees | A payee the owner hasn't approved goes to the owner. Payees created by a CSV import start unapproved | `new_payee` |
+| Approved payees | A payee the owner hasn't approved goes to the owner. Payees created by a spreadsheet import start unapproved | `new_payee` |
 | Name on the account | The bank's name for each account is looked up when the payee is added. A mismatch goes to the owner, with both names shown, until the owner acknowledges it | `name_mismatch`, [`names.ts`](../server/src/names.ts) |
 | Lookalike payees | A new payee whose name is close to an existing one at a different account is flagged when added | `looksAlike` |
 | Per-payment cap | Larger bills go to the owner | `over_per_payment_cap` |
@@ -45,7 +45,7 @@ Countersign protects a company from two things: an agent that is fooled (by a fa
 | Signed webhooks | Paystack's HMAC-SHA512 signature or Flutterwave's `verif-hash` is checked before an event is used; anything else gets 401 | [`providers/`](../server/src/providers/) |
 | Append-only audit log | A database trigger refuses any update or delete. Limit changes record the old and new value and the owner's reason | `audit_log_no_change` |
 | Company isolation | Every owner route checks the signed-in user owns the company (404 otherwise, so ids don't leak); an agent key only sees its own company | `ownedCompany`, `policyInput` |
-| Safe exports | CSV cells that a spreadsheet would run as formulas (`=`, `+`, `-`, `@`) are prefixed with `'`, because payee names and memos come from invoices | [`csv.ts`](../server/src/csv.ts) |
+| Safe reports | Text in the Excel report that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`) is stored as text with a `'` in front, because payee names and memos come from invoices. A formula in an imported workbook is read only as its saved value | [`report.ts`](../server/src/report.ts), [`bill-import.ts`](../server/src/bill-import.ts) |
 
 ## If the agent's key is stolen
 
@@ -53,7 +53,7 @@ Each line is a test in [`attacks.test.ts`](../server/test/attacks.test.ts), run 
 
 | The thief tries to | Countersign answers |
 |---|---|
-| Use the agent key on any owner route (raise a limit, unpause, add a payee, list or import a bill, reopen a period, approve, hire a key, export) | 401 |
+| Use the agent key on any owner route (raise a limit, unpause, add a payee, list or import a bill, reopen a period, approve, hire a key, download the report) | 401 |
 | Use a made-up key, a changed key, or an owner token on the agent API | 401 |
 | Name its own payee or amount in the pay call | Ignored: the bill's payee and amount are paid |
 | Pay a period twice, or in eight parallel requests | `already_paid`: one payment |

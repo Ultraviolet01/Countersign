@@ -4,6 +4,7 @@ import { AppError, PolicyRefusal, badRequest, conflict, isUniqueViolation, notFo
 import { looksAlike, namesMatch } from "./names.ts";
 import { decide, naira, type Decision, type Limits, type PolicyInput } from "./policy.ts";
 import { TransferRejected, type Provider, type TransferStatus } from "./providers/types.ts";
+import type { ReportData } from "./report.ts";
 import { dueAt, periodsBetween, type Schedule } from "./schedule.ts";
 
 // ------------------------------------------------------------------ rows
@@ -726,6 +727,33 @@ export class Countersign {
       { key: "first_payment", label: "First bill paid", done: (n?.paid ?? 0) > 0 },
     ];
     return { steps, done: steps.filter((x) => x.done).length, total: steps.length };
+  }
+
+  // ================================================================ report
+
+  /** Everything the Excel treasury report needs, read in one place. */
+  async reportData(companyId: string, range: { from: Date | null; to: Date | null }): Promise<ReportData> {
+    const company = await this.company(companyId);
+    const now = this.now();
+    const [payees, bills, payments, audit, due, keys, spend] = await Promise.all([
+      this.payees(companyId),
+      this.bills(companyId),
+      this.payments(companyId, 100_000),
+      this.auditLog(companyId, 100_000),
+      this.due(companyId, 30),
+      this.agentTokens(companyId) as Promise<ReportData["keys"]>,
+      this.db.query<{ total: number }>(
+        `SELECT COALESCE(sum(amount), 0)::bigint AS total FROM payments
+         WHERE company_id = $1 AND paid_by = 'agent' AND status IN ('pending','success') AND created_at > $2`,
+        [companyId, new Date(now.getTime() - DAY_MS)],
+      ),
+    ]);
+    const balance = await this.provider.getBalance().catch(() => null);
+    const forecast = balance === null ? null : await this.forecast(companyId, 14).catch(() => null);
+    return {
+      company, generatedAt: now, range, provider: this.provider.name, balance, payees, bills, payments, audit, due, forecast, keys,
+      spentLast24h: Number(spend[0]?.total ?? 0),
+    };
   }
 
   // ================================================================ import

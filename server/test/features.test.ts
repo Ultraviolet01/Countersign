@@ -1,7 +1,9 @@
-// Rejected periods, key rotation, the look-ahead, alerts, setup, CSV import and export.
+// Rejected periods, key rotation, the look-ahead, alerts, setup, spreadsheet import, the Excel report.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { billsFromCsv, cell, parseCsv, toCsv } from "../src/csv.ts";
+import ExcelJS from "exceljs";
+import { billsFromCsv, billsFromTable, parseCsv, tableFromXlsx } from "../src/bill-import.ts";
+import { buildReport, toXlsx } from "../src/report.ts";
 import { embedded, migrate, type Db } from "../src/db/index.ts";
 import { PolicyRefusal } from "../src/errors.ts";
 import { DemoProvider } from "../src/providers/demo.ts";
@@ -138,12 +140,81 @@ test("the Get started checklist follows the company's setup", async () => {
   assert.deepEqual(s.steps.filter((x) => !x.done).map((x) => x.key), ["telegram", "first_payment"]);
 });
 
-test("CSV: quoted fields, and cells a spreadsheet would run as formulas are defused", () => {
+test("CSV parsing: quoted fields, doubled quotes, blank lines", () => {
   assert.deepEqual(parseCsv('a,b\r\n"x, y","say ""hi"""\n\n1,2'), [["a", "b"], ["x, y", 'say "hi"'], ["1", "2"]]);
-  assert.equal(cell("=HYPERLINK(\"http://x\")"), `"'=HYPERLINK(""http://x"")"`);
-  assert.equal(cell("+2348012345678"), "'+2348012345678");
-  assert.equal(cell(-5), "-5");
-  assert.equal(toCsv(["a"], [["b,c"]]), 'a\r\n"b,c"\r\n');
+});
+
+test("Excel import: the first sheet is read, with real dates and numbers", async () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("My bills");
+  ws.addRow(["Payee", "Bank", "Account Number", "Amount", "Due", "Repeat", "Critical"]);
+  ws.addRow(["Adeola Properties", "Access Bank", "0234567891", 2400000, new Date("2027-01-01T00:00:00Z"), "yearly", "yes"]);
+  ws.addRow([{ richText: [{ text: "Bright" }, { text: "Path Internet" }] }, "011", "3045678912", { formula: "30000+8500", result: 38500 }, "2026-12-15", "monthly", ""]);
+  const table = await tableFromXlsx(new Uint8Array(await wb.xlsx.writeBuffer()));
+  const { rows, problems } = billsFromTable(table);
+  assert.deepEqual(problems, []);
+  assert.equal(rows[0]!.bankCode, "044");
+  assert.equal(rows[0]!.amount, NGN(2_400_000));
+  assert.equal(rows[0]!.firstDue.toISOString().slice(0, 10), "2027-01-01");
+  assert.equal(rows[0]!.intervalMonths, 12);
+  assert.equal(rows[0]!.critical, true);
+  assert.equal(rows[1]!.payeeName, "BrightPath Internet");
+  assert.equal(rows[1]!.amount, NGN(38_500));
+  await assert.rejects(tableFromXlsx(new TextEncoder().encode("not a workbook")), /not an Excel/);
+});
+
+test("Excel report: every sheet, the numbers add up, and invoice text cannot run as a formula", async () => {
+  const { co, host, rent, tok } = await studio();
+  await db.query(`UPDATE companies SET telegram_chat_id = '42' WHERE id = $1`, [co.id]);
+  const hosting = await cs.addBill(co.id, OWNER, { payeeId: host.id, amount: NGN(45_000), firstDue: new Date("2026-12-10T00:00:00Z"), intervalMonths: 1, memo: "Hosting" });
+  const big = await cs.addBill(co.id, OWNER, { payeeId: rent.id, amount: NGN(900_000), firstDue: new Date("2026-12-10T00:00:00Z"), memo: "=HYPERLINK(\"http://evil\")" });
+  await cs.agentPay(co.id, tok.id, hosting.id, 0, "routine");
+  clock += 1_000;
+  const p = await cs.agentPropose(co.id, tok.id, big.id, 0, "over the cap");
+  await cs.approve(co.id, "telegram:42", p.id);
+  await cs.updateCompany(co.id, OWNER, { limits: { dailyCap: NGN(1_000_000) }, reason: "payroll month" });
+  clock += 61_000;
+  await cs.reconcile(0);
+
+  const data = await cs.reportData(co.id, { from: null, to: null });
+  const sheets = buildReport(data);
+  assert.deepEqual(sheets.map((s) => s.name), ["Summary", "Activity", "Ledger", "Upcoming", "Forecast", "Payees", "Bills", "Rule changes", "Accounts"]);
+  const sheet = (n: string) => sheets.find((s) => s.name === n)!;
+  const summary = new Map(sheet("Summary").rows.map((r) => [r[0], r[1]]));
+  assert.equal(summary.get("Bills paid by the agent alone"), 1);
+  assert.equal(summary.get("Bills you countersigned and paid"), 1);
+  assert.equal(summary.get("Total paid out (₦)"), 945_000);
+  assert.equal(summary.get("Cash in the payout account (₦)"), 2_000_000 - 945_000);
+  assert.equal(summary.get("24-hour limit (₦)"), 1_000_000);
+  assert.equal(summary.get("Agent spent, last 24 hours (₦)"), 45_000);
+  assert.equal(summary.get("Telegram"), "Linked (countersign, reject, block, pause)");
+
+  const ledger = sheet("Ledger").rows;
+  assert.equal(ledger.length, 2);
+  assert.deepEqual(ledger.map((r) => [r[1], r[2], r[10]]), [["Bill payment (agent)", -45_000, "Settled"], ["Bill payment (countersigned)", -900_000, "Settled"]]);
+  assert.equal(ledger[1]![6], "ADEOLA PROPERTIES LTD"); // the bank's name for the account
+  const activity = sheet("Activity").rows;
+  assert.ok(activity.some((r) => r[3] === "Sent to you" && r[7] === "Over per-payment limit"));
+  assert.ok(activity.some((r) => r[3] === "Countersigned" && r[6] === "You (Telegram)"));
+  assert.ok(sheet("Rule changes").rows.some((r) => r[1] === "24-hour limit: ₦800,000 → ₦1,000,000" && r[2] === "payroll month"));
+  assert.ok(sheet("Payees").rows.some((r) => r[0] === "Northwind Hosting" && r[7] === 1 && r[8] === 45_000));
+  assert.equal(sheet("Forecast").rows.length, 15);
+
+  // A range before anything happened has no activity.
+  const empty = buildReport(await cs.reportData(co.id, { from: new Date("2020-01-01"), to: new Date("2020-12-31") }));
+  assert.equal(empty.find((s) => s.name === "Activity")!.rows.length, 0);
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await toXlsx(sheets, { title: "t", created: new Date(clock) })) as unknown as ArrayBuffer);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), sheets.map((s) => s.name));
+  const led = wb.getWorksheet("Ledger")!;
+  assert.equal(led.getCell("A1").value, "When (UTC)");
+  assert.match(led.getColumn(3).numFmt ?? "", /₦/);
+  assert.equal(led.getCell("C2").value, -45_000);
+  const bills = wb.getWorksheet("Bills")!;
+  const memoCells = bills.getColumn(1).values as unknown[];
+  assert.ok(memoCells.includes(`'=HYPERLINK("http://evil")`));
+  bills.eachRow((row) => row.eachCell((c) => assert.equal(c.type === ExcelJS.ValueType.Formula, false)));
 });
 
 test("CSV import: every line checked first; new payees need the owner's first countersign", async () => {

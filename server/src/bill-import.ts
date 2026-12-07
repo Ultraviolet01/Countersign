@@ -1,8 +1,10 @@
 /**
- * CSV in and out: bills from a spreadsheet, and payments and the audit log
- * back out for the accountant.
+ * Bills in from a spreadsheet: an Excel workbook (.xlsx) or a CSV file.
+ * (Reports go out as Excel: see report.ts.)
  */
+import ExcelJS from "exceljs";
 import { bankCodeFor } from "./banks.ts";
+import { badRequest } from "./errors.ts";
 import type { BillImportRow } from "./service.ts";
 
 /** Parse CSV text (RFC 4180: quoted fields, doubled quotes, CRLF or LF). */
@@ -39,30 +41,52 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim() !== ""));
 }
 
-/**
- * One CSV cell. Text that a spreadsheet would run as a formula (=, +, -, @)
- * is prefixed with a quote, because payee names and memos come from invoices.
- */
-export function cell(v: unknown): string {
-  let s = v === null || v === undefined ? "" : v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
-  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-export function toCsv(header: string[], rows: unknown[][]): string {
-  return [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
-}
-
 const REPEAT: Record<string, number> = { "": 0, none: 0, once: 0, "one-off": 0, monthly: 1, quarterly: 3, "half-yearly": 6, yearly: 12, annually: 12 };
 
 /**
- * Bills from CSV with a header row. Columns (any order, case ignored):
+ * Bills from CSV text with a header row. Columns (any order, case ignored):
  * payee, bank (code or name), account_number, amount (naira), due (YYYY-MM-DD),
  * repeat (none, monthly, quarterly, yearly, or months), periods, memo, critical (yes/no).
  * Returns the rows, or the problems found, by line number.
  */
-export function billsFromCsv(text: string): { rows: BillImportRow[]; problems: string[] } {
-  const [head, ...body] = parseCsv(text);
+export function billsFromCsv(text: string) {
+  return billsFromTable(parseCsv(text));
+}
+
+/** The first worksheet of an Excel file, as text cells. Dates become YYYY-MM-DD. */
+export async function tableFromXlsx(bytes: Uint8Array): Promise<string[][]> {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(Buffer.from(bytes) as unknown as ArrayBuffer);
+  } catch {
+    throw badRequest("That file is not an Excel (.xlsx) workbook");
+  }
+  const ws = wb.worksheets[0];
+  if (!ws) return [];
+  const rows: string[][] = [];
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const cells: string[] = [];
+    for (let i = 1; i <= ws.columnCount; i++) cells.push(cellText(row.getCell(i).value));
+    rows.push(cells);
+  });
+  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+function cellText(v: ExcelJS.CellValue): string {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object") {
+    if ("result" in v) return cellText(v.result as ExcelJS.CellValue); // a formula: use its saved value
+    if ("richText" in v) return v.richText.map((t) => t.text).join("");
+    if ("text" in v) return String(v.text);
+    return "";
+  }
+  return String(v);
+}
+
+/** Bills from a table with a header row (CSV or the first Excel sheet). */
+export function billsFromTable(table: string[][]): { rows: BillImportRow[]; problems: string[] } {
+  const [head, ...body] = table;
   if (!head) return { rows: [], problems: ["The file is empty"] };
   const cols = head.map((h) => h.trim().toLowerCase().replace(/[\s-]+/g, "_"));
   const at = (names: string[]) => cols.findIndex((c) => names.includes(c));

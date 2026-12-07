@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { before, test } from "node:test";
+import ExcelJS from "exceljs";
 import { createApi } from "../src/api.ts";
 import { embedded, migrate } from "../src/db/index.ts";
 import { DemoProvider } from "../src/providers/demo.ts";
@@ -144,7 +145,7 @@ test("payout webhooks: only correctly signed Paystack events change a payment", 
   assert.equal((await cs2.payments(co.id))[0]!.status, "success");
 });
 
-test("owner extras: CSV import and export, forecast, setup checklist, bulk payee status, reopening a rejected period", async () => {
+test("owner extras: spreadsheet import, the Excel report, forecast, setup checklist, bulk payee status, reopening a rejected period", async () => {
   const kemi = "test:kemi";
   const id = (await req("POST", "/v1/companies", kemi, { name: "Kemi Foods", limits: { per_payment_cap: NGN(100_000), daily_cap: NGN(200_000), cash_buffer: NGN(100_000) } })).json.company.id;
   assert.equal((await req("GET", `/v1/companies/${id}/setup`, kemi)).json.done, 1); // limits only
@@ -181,13 +182,31 @@ test("owner extras: CSV import and export, forecast, setup checklist, bulk payee
   assert.equal((await req("POST", "/v1/agent/propose", agent, { bill_id: rent.bill_id, period: 0 })).status, 201);
   assert.equal((await req("POST", `/v1/companies/${id}/bills/${rent.bill_id}/periods/0/reopen`, "test:ada", {})).status, 404); // not Ada's company
 
-  const pay = await app.request(`/v1/companies/${id}/exports/payments.csv`, { headers: { Authorization: `Bearer ${kemi}` } });
-  assert.equal(pay.status, 200);
-  assert.match(pay.headers.get("content-type") ?? "", /text\/csv/);
-  const text = await pay.text();
-  assert.match(text, /^date,payee,memo,amount_naira/);
-  assert.match(text, /'=cmd/); // the formula from the CSV cannot run in a spreadsheet
-  const aud = await app.request(`/v1/companies/${id}/exports/audit.csv`, { headers: { Authorization: `Bearer ${kemi}` } });
-  assert.match(await aud.text(), /bills_imported/);
+  const rep = await app.request(`/v1/companies/${id}/reports/treasury.xlsx?period=month`, { headers: { Authorization: `Bearer ${kemi}` } });
+  assert.equal(rep.status, 200);
+  assert.match(rep.headers.get("content-type") ?? "", /spreadsheetml/);
+  assert.match(rep.headers.get("content-disposition") ?? "", /countersign-kemi-foods-2026-12-01-to-present\.xlsx/);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await rep.arrayBuffer()) as ArrayBuffer);
+  assert.equal(wb.worksheets.length, 9);
+  assert.equal(wb.getWorksheet("Summary")!.getCell("B2").value, "2026-12-01 to present");
+  const memos = wb.getWorksheet("Bills")!.getColumn(1).values as unknown[];
+  assert.ok(memos.includes("'=cmd|' /C calc'!A0")); // the formula from the import cannot run in Excel
+  assert.equal((await req("GET", `/v1/companies/${id}/reports/treasury.xlsx?period=yesterday`, kemi)).status, 400);
+  assert.equal((await req("GET", `/v1/companies/${id}/reports/treasury.xlsx?from=2026-12-31&to=2026-12-01`, kemi)).status, 400);
+  assert.equal((await app.request(`/v1/companies/${id}/reports/treasury.xlsx`, { headers: { Authorization: "Bearer test:ada" } })).status, 404);
+
+  // The import template, filled in and sent back as an Excel file.
+  const tpl = await app.request("/v1/templates/bills.xlsx");
+  const twb = new ExcelJS.Workbook();
+  await twb.xlsx.load((await tpl.arrayBuffer()) as ArrayBuffer);
+  const tws = twb.worksheets[0]!;
+  tws.getRow(2).values = ["Ibrahim Musa", "UBA", "2067891234", 280000, new Date("2026-12-28T00:00:00Z"), "monthly", null, "Salary", "yes"];
+  const form = new FormData();
+  form.append("file", new File([new Uint8Array(await twb.xlsx.writeBuffer())], "bills.xlsx"));
+  const xi = await app.request(`/v1/companies/${id}/bills/import`, { method: "POST", headers: { Authorization: `Bearer ${kemi}` }, body: form });
+  assert.equal(xi.status, 201);
+  assert.equal(((await xi.json()) as any).imported, 1);
+  assert.ok((await req("GET", `/v1/companies/${id}/bills`, kemi)).json.bills.some((b: any) => b.memo === "Salary" && b.critical && b.amount === NGN(280_000)));
   assert.equal((await req("GET", `/v1/companies/${id}/setup`, kemi)).json.steps.find((s: any) => s.key === "agent").done, true);
 });

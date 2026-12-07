@@ -75,7 +75,7 @@ test("attack: use the agent key on every owner route", async () => {
     ["POST", `/v1/companies/${co}/proposals/00000000-0000-0000-0000-000000000000/approve`],
     ["POST", `/v1/companies/${co}/agent-keys`, { days: 365 }],
     ["POST", `/v1/companies/${co}/telegram-link`],
-    ["GET", `/v1/companies/${co}/exports/payments.csv`],
+    ["GET", `/v1/companies/${co}/reports/treasury.xlsx`],
     ["GET", `/v1/companies/${co}/audit`],
   ];
   for (const [m, p, b] of routes) assert.equal((await req(m, p, key, b)).status, 401, `${m} ${p}`);

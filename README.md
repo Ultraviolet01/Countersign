@@ -19,7 +19,7 @@ Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments t
 - **Countersign on Telegram.** Alerts with **Countersign**, **Reject** and **Reject and block payee**. Countersigning asks once more before money moves. `/pause` stops the agent from your phone; unpausing is done only in the app.
 - **No means no.** A bill period the owner rejects stays closed until the owner reopens it, so the agent can't ask again every round. A bill more than 30 days overdue also goes to the owner.
 - **Looks ahead.** A 14-day forecast of bills against the balance, and a Telegram warning before money runs short or the agent's key ends.
-- **Spreadsheets in and out.** Import up to 50 bills from a CSV, with every line checked before anything is saved. Export payments and the audit log as CSV for the accountant.
+- **Excel in and out.** Import up to 50 bills from an Excel workbook (or CSV), with every line checked before anything is saved; a template is provided. Download a treasury report as an Excel workbook for any period, with nine sheets: Summary, Activity, Ledger, Upcoming, Forecast, Payees, Bills, Rule changes and Accounts. [See a sample](docs/sample-treasury-report.xlsx).
 - **A record that can't be edited.** Every decision, payment and rule change goes in an append-only audit log. The database refuses to change or delete its rows.
 
 ## How it fits together
@@ -65,7 +65,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 71 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 73 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
@@ -110,7 +110,7 @@ The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access t
 | GET, POST | `/v1/companies/:id/bills` | List or add bills |
 | DELETE | `/v1/companies/:id/bills/:billId` | Cancel a bill |
 | POST | `/v1/companies/:id/payees/status` | Allow or block several payees at once |
-| POST | `/v1/companies/:id/bills/import` | CSV (`text/csv`, or JSON `{"csv": "..."}`): up to 50 bills, all checked first |
+| POST | `/v1/companies/:id/bills/import` | An Excel (.xlsx) or CSV file as multipart `file` (or the raw body): up to 50 bills, all checked first |
 | POST | `/v1/companies/:id/bills/:billId/periods/:period/reopen` | Reopen a bill period you rejected |
 | GET | `/v1/companies/:id/due?days=14` | Unpaid bills due, each with the rules' decision |
 | GET | `/v1/companies/:id/forecast?days=14` | Bills day by day against the balance, and the first day under the cash buffer |
@@ -119,7 +119,8 @@ The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access t
 | POST | `/v1/companies/:id/proposals/:pid/approve` | Countersign |
 | POST | `/v1/companies/:id/proposals/:pid/reject` | Reject (`block_payee: true` to block too) |
 | GET | `/v1/companies/:id/payments`, `/audit` | History |
-| GET | `/v1/companies/:id/exports/payments.csv`, `/exports/audit.csv` | The same, as spreadsheets |
+| GET | `/v1/companies/:id/reports/treasury.xlsx?period=month` | The Excel treasury report. `period` is `month`, `lastmonth`, `30d` or `all`, or use `from` and `to` (YYYY-MM-DD) |
+| GET | `/v1/templates/bills.xlsx` | A blank bill-import workbook with an example line |
 | GET, POST, DELETE | `/v1/companies/:id/agent-keys` | Hire or fire the agent |
 | POST | `/v1/companies/:id/telegram-link` | One-time code for `/link` in the bot |
 | POST | `/v1/companies/:id/invoices/read` | Multipart `file`: an invoice becomes a draft bill |
@@ -129,9 +130,25 @@ The agent API is `/v1/agent/me`, `/v1/agent/due`, `/v1/agent/check`, `/v1/agent/
 
 Payout webhooks go to `POST /v1/webhooks/payouts`.
 
-CSV columns for the import (header row, any order): `payee`, `bank` (code or name), `account_number`, `amount` (naira), `due` (YYYY-MM-DD), and optionally `repeat` (none, monthly, quarterly, half-yearly, yearly), `periods`, `memo`, `critical` (yes or no).
+Import columns (first sheet, header row, any order): `payee`, `bank` (code or name), `account_number`, `amount` (naira), `due` (YYYY-MM-DD), and optionally `repeat` (none, monthly, quarterly, half-yearly, yearly), `periods`, `memo`, `critical` (yes or no).
 
 Telegram commands: `/pending`, `/due`, `/forecast`, `/balance`, `/pause`, and `/link CODE` to connect a chat.
+
+### The treasury report
+
+| Sheet | What's in it |
+|---|---|
+| Summary | Balance, cash buffer and what's above it; the period's activity (paid by the agent, countersigned, totals, sent to you, rejected, refused, failed, rule changes); the rules now (limits, the agent's spend in the last 24 hours, payees approved, unapproved, blocked or with a mismatched bank name, the agent key, Telegram); the next 14 days |
+| Activity | Every event in order: when, what happened, type, amount, outcome, who decided (agent, you in the app, you on Telegram, the bank), the rule checked and the explanation |
+| Ledger | Every payment: amount, payee, bank, masked account, the bank's name on the account, bill, period, who paid it, status, failure reason and the bank reference |
+| Upcoming | Unpaid bills due in the next 30 days and overdue, with what the rules would do and why |
+| Forecast | The next 14 days: money out each day, the balance after, and any day under the cash buffer |
+| Payees | Bank, account, the bank's name and whether it matches, approval status, how many payments and how much |
+| Bills | Every listed bill, how it repeats, critical or not, active or cancelled, and where it came from (typed, invoice, import) |
+| Rule changes | Limits (old → new, with your reason), pauses, payees approved or blocked, bills listed or cancelled, agent keys, reopened periods |
+| Accounts | The payout account, the agent, Telegram and the owner, and what each can and cannot do |
+
+Amounts are real numbers formatted in naira, dates are real dates, and text from invoices can never run as a formula.
 
 ## Checked
 
@@ -151,7 +168,7 @@ Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Built with
 
-TypeScript, Node.js, [Hono](https://hono.dev), [Zod](https://zod.dev), [node-postgres](https://node-postgres.com), [PGlite](https://pglite.dev) for tests, [jose](https://github.com/panva/jose), the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (Claude for invoice reading and payment review), the Telegram Bot API, and the Paystack and Flutterwave transfer APIs. Claude Code helped write the code.
+TypeScript, Node.js, [Hono](https://hono.dev), [Zod](https://zod.dev), [node-postgres](https://node-postgres.com), [PGlite](https://pglite.dev) for tests, [jose](https://github.com/panva/jose), [ExcelJS](https://github.com/exceljs/exceljs) for the Excel report and import, the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (Claude for invoice reading and payment review), the Telegram Bot API, and the Paystack and Flutterwave transfer APIs. Claude Code helped write the code.
 
 ## License
 

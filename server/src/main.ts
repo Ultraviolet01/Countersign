@@ -34,10 +34,12 @@ const app = createApi({
   webOrigin: env.WEB_ORIGIN,
 });
 
-// Check pending transfers with the provider every minute, in case a webhook is missed.
+// Check pending transfers with the provider, in case a webhook is missed. The demo bank sends no
+// webhooks, so it is checked more often.
+const reconcileMs = Number(env.RECONCILE_SECONDS ?? (provider.name === "demo" ? 10 : 60)) * 1000;
 setInterval(() => {
-  cs.reconcile(60_000).catch((e) => console.error("reconcile failed:", (e as Error).message));
-}, 60_000);
+  cs.reconcile(reconcileMs).catch((e) => console.error("reconcile failed:", (e as Error).message));
+}, reconcileMs);
 
 // Warn the owner before things bite: agent key ending, money running short. Each alert is sent once.
 const sweep = () => cs.sweepAlerts().catch((e) => console.error("alert sweep failed:", (e as Error).message));

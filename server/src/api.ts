@@ -3,7 +3,8 @@ import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
 import { NIGERIAN_BANKS } from "./banks.ts";
-import { billsFromCsv, toCsv } from "./csv.ts";
+import { billsFromTable, parseCsv, tableFromXlsx } from "./bill-import.ts";
+import { buildReport, toXlsx } from "./report.ts";
 import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
 import { Countersign, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
@@ -27,6 +28,39 @@ export interface ApiOptions {
   webOrigin?: string;
 }
 
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const MAX_SHEET_BYTES = 2 * 1024 * 1024;
+const day = (d: Date) => d.toISOString().slice(0, 10);
+/** .xlsx files are zip archives: they start with "PK". */
+const isXlsx = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b;
+const billsTableFromText = (text: string) => parseCsv(text);
+
+/** The report's date range from ?period= or ?from=&to= (UTC days, `to` inclusive). */
+export function reportRange(period: string | undefined, from: string | undefined, to: string | undefined, now: Date): { from: Date | null; to: Date | null } {
+  const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+  if (from || to) {
+    const f = from ? new Date(`${ymd.parse(from)}T00:00:00Z`) : null;
+    const t = to ? new Date(`${ymd.parse(to)}T23:59:59.999Z`) : null;
+    if ((f && Number.isNaN(f.getTime())) || (t && Number.isNaN(t.getTime()))) throw badRequest("Not a date");
+    if (f && t && f > t) throw badRequest("'from' is after 'to'");
+    return { from: f, to: t };
+  }
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  switch (period ?? "all") {
+    case "all":
+      return { from: null, to: null };
+    case "month":
+      return { from: new Date(Date.UTC(y, m, 1)), to: null };
+    case "lastmonth":
+      return { from: new Date(Date.UTC(y, m - 1, 1)), to: new Date(Date.UTC(y, m, 1) - 1) };
+    case "30d":
+      return { from: new Date(now.getTime() - 30 * 24 * 3600 * 1000), to: null };
+    default:
+      throw badRequest("period must be month, lastmonth, 30d or all");
+  }
+}
+
 const bearer = (c: Context) => {
   const h = c.req.header("authorization") ?? "";
   return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
@@ -48,6 +82,22 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   app.get("/health", (c) => c.json({ ok: true, provider: cs.provider.name }));
+
+  /** A blank bill-import workbook with the right columns and one example line. */
+  app.get("/v1/templates/bills.xlsx", async (c) => {
+    const xlsx = await toXlsx(
+      [{
+        name: "Bills",
+        columns: [
+          { header: "payee", width: 26 }, { header: "bank", width: 18 }, { header: "account_number", width: 16 }, { header: "amount", width: 12 },
+          { header: "due", width: 12 }, { header: "repeat", width: 12 }, { header: "periods", width: 9 }, { header: "memo", width: 30 }, { header: "critical", width: 9 },
+        ],
+        rows: [["Northwind Hosting", "GTBank", "0123456789", 45000, "2027-01-10", "monthly", null, "Web hosting", "no"]],
+      }],
+      { title: "Countersign bill import", created: new Date(0) },
+    );
+    return c.body(new Uint8Array(xlsx), 200, { "Content-Type": XLSX_TYPE, "Content-Disposition": 'attachment; filename="countersign-bills-template.xlsx"' });
+  });
 
   /** Banks for the payee form. Public: it is the same list for everyone. */
   app.get("/v1/banks", (c) => c.json({ banks: NIGERIAN_BANKS.map(({ code, name }) => ({ code, name })) }));
@@ -222,16 +272,31 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   });
 
   /**
-   * Many bills from a spreadsheet: send the CSV as text/csv, or JSON {"csv": "..."}.
+   * Many bills from a spreadsheet: an Excel workbook (.xlsx) or CSV, as a
+   * multipart `file`, as the raw body, or as JSON {"csv": "..."}.
    * Every line is checked first; nothing is saved if any line is wrong.
    */
   owner.post("/companies/:id/bills/import", async (c) => {
     const type = c.req.header("content-type") ?? "";
-    const text = type.includes("application/json")
-      ? z.object({ csv: z.string().max(200_000) }).parse(await c.req.json()).csv
-      : await c.req.text();
-    if (text.length > 200_000) throw new AppError(413, "too_large", "Up to 200 KB of CSV.");
-    const { rows, problems } = billsFromCsv(text);
+    let table: string[][];
+    if (type.includes("multipart/form-data")) {
+      const file = (await c.req.formData()).get("file");
+      if (!(file instanceof File)) throw badRequest("Send the spreadsheet as multipart field 'file'.");
+      if (file.size > MAX_SHEET_BYTES) throw new AppError(413, "too_large", "Spreadsheets up to 2 MB.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      table = isXlsx(bytes) ? await tableFromXlsx(bytes) : billsTableFromText(new TextDecoder().decode(bytes));
+    } else if (type.includes("spreadsheetml")) {
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      if (bytes.length > MAX_SHEET_BYTES) throw new AppError(413, "too_large", "Spreadsheets up to 2 MB.");
+      table = await tableFromXlsx(bytes);
+    } else if (type.includes("application/json")) {
+      table = billsTableFromText(z.object({ csv: z.string().max(MAX_SHEET_BYTES) }).parse(await c.req.json()).csv);
+    } else {
+      const text = await c.req.text();
+      if (text.length > MAX_SHEET_BYTES) throw new AppError(413, "too_large", "Spreadsheets up to 2 MB.");
+      table = billsTableFromText(text);
+    }
+    const { rows, problems } = billsFromTable(table);
     if (problems.length) throw badRequest("Some lines are not valid", { problems });
     const results = await cs.importBills(id(c), actor(c), rows);
     return c.json({ imported: results.length, results }, 201);
@@ -283,19 +348,21 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin }: ApiOptions) 
   owner.get("/companies/:id/payments", async (c) => c.json({ payments: await cs.payments(id(c)) }));
   owner.get("/companies/:id/audit", async (c) => c.json({ entries: await cs.auditLog(id(c)) }));
 
-  // Spreadsheet exports for the accountant.
-  const csvFile = (c: Context<Env>, name: string, body: string) =>
-    c.body(body, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` });
-  owner.get("/companies/:id/exports/payments.csv", async (c) => {
-    const rows = await cs.payments(id(c), 10_000);
-    return csvFile(c, "payments.csv", toCsv(
-      ["date", "payee", "memo", "amount_naira", "status", "paid_by", "period", "reference", "failure_reason"],
-      rows.map((p) => [p.created_at, p.payee_name, p.memo, (p.amount / 100).toFixed(2), p.status, p.paid_by, p.period, p.reference, p.failure_reason ?? ""]),
-    ));
-  });
-  owner.get("/companies/:id/exports/audit.csv", async (c) => {
-    const rows = await cs.auditLog(id(c), 10_000);
-    return csvFile(c, "audit.csv", toCsv(["id", "at", "actor", "action", "detail"], rows.map((r) => [r.id, r.at, r.actor, r.action, r.detail])));
+  /**
+   * The treasury report as an Excel workbook: Summary, Activity, Ledger,
+   * Upcoming, Forecast, Payees, Bills, Rule changes and Accounts.
+   * ?period=month|lastmonth|30d|all, or ?from=YYYY-MM-DD&to=YYYY-MM-DD.
+   */
+  owner.get("/companies/:id/reports/treasury.xlsx", async (c) => {
+    const range = reportRange(c.req.query("period"), c.req.query("from"), c.req.query("to"), cs.now());
+    const data = await cs.reportData(id(c), range);
+    const xlsx = await toXlsx(buildReport(data), { title: `Countersign treasury report: ${data.company.name}`, created: data.generatedAt });
+    const slug = data.company.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "company";
+    const span = range.from || range.to ? `${range.from ? day(range.from) : "start"}-to-${range.to ? day(range.to) : "present"}` : "all-time";
+    return c.body(new Uint8Array(xlsx), 200, {
+      "Content-Type": XLSX_TYPE,
+      "Content-Disposition": `attachment; filename="countersign-${slug}-${span}.xlsx"`,
+    });
   });
 
   owner.get("/companies/:id/agent-keys", async (c) => c.json({ keys: await cs.agentTokens(id(c)) }));
