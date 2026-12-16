@@ -165,7 +165,7 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
       {p.status === "open" ? (
         <div className="between" style={{ marginTop: 26, paddingTop: 22, borderTop: "1px solid var(--line)", flexWrap: "wrap" }}>
           <div className="muted" style={{ fontSize: 14 }}>
-            Or countersign on Telegram{company.telegram_chat_id ? "" : " once it's linked in Rules"}.
+            Or countersign on Telegram{company.telegram_chat_id ? "" : " once it's linked in Settings"}.
             <div>Every rule is checked again when you do.</div>
           </div>
           <div className="row">

@@ -175,6 +175,8 @@ export function ruleChange(e: AuditEntry, look: { bill: (id: unknown) => string;
       return { change: "Fired an agent key", reason: d.why ?? "" };
     case "telegram_linked":
       return { change: "Linked a Telegram chat for alerts and countersigning", reason: "" };
+    case "telegram_unlinked":
+      return { change: "Unlinked the Telegram chat", reason: "" };
     default:
       return null;
   }

@@ -12,6 +12,7 @@ import Landing from "./pages/Landing.tsx";
 import { CompanyPicker, CreateCompanyPanel, SignInPanel } from "./pages/Onboarding.tsx";
 import Overview from "./pages/Overview.tsx";
 import Rules from "./pages/Rules.tsx";
+import Settings from "./pages/Settings.tsx";
 import SecurityPage from "./pages/SecurityPage.tsx";
 
 // ------------------------------------------------------------- routing
@@ -54,6 +55,7 @@ const PAGES = [
   { key: "activity", label: "Activity", icon: "activity" },
   { key: "rules", label: "Rules", icon: "rules" },
   { key: "bills", label: "Bills", icon: "bills" },
+  { key: "settings", label: "Settings", icon: "settings" },
 ] as const;
 
 export default function App() {
@@ -149,6 +151,7 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
           {current === "activity" && <Activity />}
           {current === "rules" && <Rules />}
           {current === "bills" && <Bills selected={sub} />}
+          {current === "settings" && <Settings />}
         </main>
       </div>
     </CompanyCtx.Provider>
@@ -216,7 +219,7 @@ function AgentPanel() {
     ? "The agent can pay nothing"
     : agentKey
       ? agentKey.last_used_at ? `Agent checked in ${ago(agentKey.last_used_at)}` : "Waiting for the agent's first check-in"
-      : "Create an agent key in Rules";
+      : "Hire the agent in Settings";
   return (
     <div className="status">
       <div className="row"><span className={`dot ${state}`} /> <span style={{ fontSize: 17 }}>{title}</span></div>

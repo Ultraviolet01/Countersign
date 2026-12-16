@@ -100,7 +100,9 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
     bodyLimit({ maxSize: maxBody(c.req.path), onError: (cc) => cc.json({ error: "too_large", message: "That request is too large." }, 413) })(c, next),
   );
 
-  app.use("/v1/*", cors({ origin: webOrigin ? webOrigin.split(",") : "*", allowHeaders: ["Authorization", "Content-Type"], allowMethods: ["GET", "POST", "PATCH", "DELETE"] }));
+  const corsOptions = { origin: webOrigin ? webOrigin.split(",") : "*", allowHeaders: ["Authorization", "Content-Type"], allowMethods: ["GET", "POST", "PATCH", "DELETE"] };
+  app.use("/v1/*", cors(corsOptions));
+  app.use("/health", cors(corsOptions)); // the app reads which payout provider is in use
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: "bad_request", message: "Invalid input", issues: err.issues }, 400);
@@ -443,6 +445,8 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
     await cs.revokeAgentToken(id(c), actor(c), c.req.param("keyId"));
     return c.json({ ok: true });
   });
+
+  owner.delete("/companies/:id/telegram", async (c) => c.json({ company: await cs.unlinkTelegram(id(c), actor(c)) }));
 
   owner.post("/companies/:id/telegram-link", async (c) => {
     const code = await cs.createTelegramLinkCode(id(c), actor(c));

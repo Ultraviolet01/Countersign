@@ -917,6 +917,14 @@ export class Countersign {
 
   // ============================================================= telegram
 
+  /** Stop alerts and buttons going to a Telegram chat. Linking again needs a new code. */
+  async unlinkTelegram(companyId: string, actor: Actor) {
+    const [c] = await this.db.query<Company>(`UPDATE companies SET telegram_chat_id = NULL WHERE id = $1 RETURNING *`, [companyId]);
+    await audit(this.db, companyId, actor, "telegram_unlinked", {});
+    return c!;
+  }
+
+
   /**
    * A one-time code that links a Telegram chat, which can then countersign.
    * Ten characters from 32 (50 bits), valid 15 minutes; a new code cancels the

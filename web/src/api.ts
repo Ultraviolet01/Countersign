@@ -258,6 +258,7 @@ export const api = {
   agentKeys: (id: string) => call<{ keys: AgentKey[] }>("GET", `${co(id)}/agent-keys`),
   hireAgent: (id: string, label = "agent", days = 30, hosted = false) => call<{ id: string; token: string | null; hosted?: boolean; expires_at: string; note: string }>("POST", `${co(id)}/agent-keys`, { label, days, hosted }),
   fireAgent: (id: string, keyId: string) => call<{ ok: boolean }>("DELETE", `${co(id)}/agent-keys/${keyId}`),
+  telegramUnlink: (id: string) => call<{ company: Company }>("DELETE", `${co(id)}/telegram`),
   telegramLink: (id: string) => call<{ code: string; expires_in_minutes: number; instructions: string }>("POST", `${co(id)}/telegram-link`),
 
   readInvoice: (id: string, file: File) => {

@@ -133,7 +133,7 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
           else onCreated(company);
           return;
         } catch (e) {
-          toast(`Company created; the agent wasn't hired (${errorText(e)}). Hire it from Rules.`);
+          toast(`Company created; the agent wasn't hired (${errorText(e)}). Hire it from Settings.`);
         }
       }
       onCreated(company);
@@ -196,7 +196,7 @@ export function AgentKeyPanel({ token, expires, onDone }: { token: string; expir
       <div className="ob-center">
         <span className="ob-icon"><Icon name="shield" size={22} /></span>
         <h1 className="ob-title">Your agent's key</h1>
-        <p className="ob-lead">Shown once. Put it in the agent's <code>COUNTERSIGN_AGENT_KEY</code> setting. It works until {new Date(expires).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}, and you can rotate or revoke it in Rules.</p>
+        <p className="ob-lead">Shown once. Put it in the agent's <code>COUNTERSIGN_AGENT_KEY</code> setting. It works until {new Date(expires).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}, and you can rotate or revoke it in Settings.</p>
       </div>
       <code className="key" style={{ display: "block", wordBreak: "break-all", padding: 14, background: "var(--navy)", color: "#e8f0ee", borderRadius: 10 }}>{token}</code>
       <p className="muted" style={{ fontSize: 13 }}>With this key the agent can read due bills, pay a listed bill inside your line, or send one to you. It can't change limits, add payees, approve anything or pay any other account.</p>

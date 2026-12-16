@@ -61,7 +61,10 @@ export default function Rules() {
         </div>
       </div>
 
-      <AgentBand company={company} hasKey={Boolean(agentKey)} keyLabel={agentKey ? `${agentKey.label === "hosted" ? "Hosted agent" : `Key "${agentKey.label}"`}, ends ${shortDate(agentKey.expires_at)}` : "No agent key yet"} onDone={refresh} />
+      <div className="card" style={{ marginTop: 28 }}>
+        <h3>The agent, Telegram and pause</h3>
+        <p className="sub">Hire or revoke the agent, link Telegram and pause all payments in <a className="linkbtn" href="#/app/settings">Settings</a>.</p>
+      </div>
       {adding && <AddPayeeModal onClose={() => setAdding(false)} />}
     </>
   );
@@ -212,63 +215,6 @@ function PayeeRow({ p, bank, onDone }: { p: Payee; bank: string; onDone: () => v
         )}
         {chip}
       </div>
-    </div>
-  );
-}
-
-function AgentBand({ company, hasKey, keyLabel, onDone }: { company: Company; hasKey: boolean; keyLabel: string; onDone: () => void }) {
-  const [token, setToken] = useState<string | null>(null);
-  const [link, setLink] = useState<{ code: string; instructions: string } | null>(null);
-  const bot = import.meta.env.VITE_TELEGRAM_BOT as string | undefined;
-  const hire = async () => {
-    try {
-      await api.hireAgent(company.id, "agent", 90, true);
-      toast("Countersign is running the agent for you. It checks every 15 minutes.");
-      onDone();
-    } catch (e) {
-      toast(errorText(e));
-    }
-  };
-  const rotate = async () => {
-    if (hasKey && !confirm("Make a new agent key to run yourself? Any agent running now, hosted or not, stops at once, so update your own agent with the new key.")) return;
-    try {
-      const r = await api.hireAgent(company.id, "agent", 30);
-      if (r.token) setToken(r.token);
-      onDone();
-    } catch (e) {
-      toast(errorText(e));
-    }
-  };
-  return (
-    <div className="card dark" style={{ marginTop: 28, display: "grid", gridTemplateColumns: "1fr auto", gap: 30, alignItems: "center" }}>
-      <div>
-        <h3 style={{ fontSize: 20 }}>What the agent can and cannot do</h3>
-        <p style={{ color: "#bccbd0", margin: "10px 0 14px" }}>
-          Its key can only pay a listed bill, or send one to you. It can't change limits, add payees, approve anything or send money to any other account. Every payment is checked again on the server.
-        </p>
-        <code className="key">{keyLabel}, 30-day keys{company.telegram_chat_id ? ", Telegram linked" : ""}</code>
-      </div>
-      <div className="grid" style={{ gap: 10, minWidth: 260 }}>
-        <button className="btn ghost-dark" style={{ color: "#f08b7c", borderColor: "#6b3a35" }} onClick={() => (company.paused ? api.unpause(company.id) : api.pause(company.id)).then(() => (toast(company.paused ? "Payments resumed." : "Paused. The agent will pay nothing until you resume."), onDone()), (e) => toast(errorText(e)))}>
-          {company.paused ? "Resume payments" : "Pause all payments"}
-        </button>
-        <button className="btn ghost-dark" onClick={hire}>{hasKey ? "Hire the agent again (hosted)" : "Hire the agent (Countersign runs it)"}</button>
-        <button className="btn ghost-dark" onClick={rotate}>Run it myself: make a key</button>
-        <button className="btn ghost-dark" onClick={() => api.telegramLink(company.id).then(setLink, (e) => toast(errorText(e)))}>{company.telegram_chat_id ? "Link Telegram again" : "Link Telegram"}</button>
-      </div>
-      {token && (
-        <Modal title="The agent's new key" sub="Shown once. Put it in the agent's AGENT_TOKEN setting. It works for 30 days." onClose={() => setToken(null)}>
-          <code className="key" style={{ display: "block", wordBreak: "break-all", padding: 14 }}>{token}</code>
-          <div className="foot"><button className="btn primary" onClick={() => navigator.clipboard.writeText(token).then(() => toast("Copied."))}>Copy</button></div>
-        </Modal>
-      )}
-      {link && (
-        <Modal title="Link Telegram" sub="Countersign and reject from your phone." onClose={() => setLink(null)}>
-          <p>{bot ? <><a className="btn primary" href={`https://t.me/${bot}?start=${link.code}`} target="_blank" rel="noreferrer">Open @{bot} and link</a> or send</> : "Send"} this to the Countersign bot on Telegram, within 15 minutes:</p>
-          <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/link {link.code}</code>
-          <p className="muted" style={{ fontSize: 14 }}>The code works once. When the bot replies "Linked", bills that need you arrive there with Countersign, Reject and Reject and block payee buttons.</p>
-        </Modal>
-      )}
     </div>
   );
 }

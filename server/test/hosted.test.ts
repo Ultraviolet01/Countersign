@@ -64,3 +64,20 @@ test("pausing or revoking stops the hosted agent", async () => {
   await runHostedRounds(cs, () => {});
   assert.equal((await cs.payments(co)).length, before, "revoked: nothing paid");
 });
+
+test("unlinking Telegram clears the chat and is recorded", async () => {
+  const code = (await req("POST", `/v1/companies/${co}/telegram-link`)).json.code as string;
+  await cs.linkTelegram(code, "555");
+  assert.equal((await cs.company(co)).telegram_chat_id, "555");
+  const r = await req("DELETE", `/v1/companies/${co}/telegram`);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.company.telegram_chat_id, null);
+  assert.equal((await req("DELETE", `/v1/companies/${co}/telegram`)).status, 200, "unlinking twice is harmless");
+});
+
+test("/health answers the web app's origin (CORS), and nothing secret is in it", async () => {
+  const api = createApi({ cs, verifyOwner: async () => null, webOrigin: "https://app.example", nowMs: () => clock });
+  const res = await api.request("/health", { headers: { Origin: "https://app.example" } });
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://app.example");
+  assert.deepEqual(Object.keys(await res.json()).sort(), ["ok", "provider"]);
+});

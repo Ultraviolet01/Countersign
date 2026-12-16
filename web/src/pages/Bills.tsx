@@ -42,7 +42,7 @@ export default function Bills({ selected }: { selected?: string }) {
         <Stat label="Payout account" value={balance === null ? "—" : amount(balance)} unit="NGN" note="Paystack balance, now" />
         <Stat label="Above the cash buffer" value={balance === null ? "—" : amount(Math.max(0, balance - f.cash_buffer))} unit="NGN" note={`${naira(f.cash_buffer)} held back as the buffer`} />
         <Stat label="Shortfalls ahead" value={String(shortDays.length)} note={shortDays[0] ? `First on ${shortDate(shortDays[0].date)}, next ${AHEAD} days` : `None in the next ${AHEAD} days`} warn={shortDays.length > 0} />
-        <Stat label="Agent key" value={agentKey ? String(keyDays) : "—"} unit={agentKey ? "days left" : ""} note={agentKey ? `Ends ${shortDate(agentKey.expires_at)}; rotate it in Rules` : "Hire the agent in Rules"} warn={Boolean(agentKey) && keyDays <= 3} />
+        <Stat label="Agent key" value={agentKey ? String(keyDays) : "—"} unit={agentKey ? "days left" : ""} note={agentKey ? `Ends ${shortDate(agentKey.expires_at)}; rotate it in Settings` : "Hire the agent in Settings"} warn={Boolean(agentKey) && keyDays <= 3} />
       </div>
 
       {bills.length === 0 ? (
