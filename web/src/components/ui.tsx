@@ -98,4 +98,4 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | n
   return { data, error, reload: () => setN((x) => x + 1) };
 }
 
-export const Loading = ({ error }: { error?: string | null }) => (error ? <div className="error">{error}</div> : <div className="spinner">Loading…</div>);
+export const Loading = ({ error }: { error?: string | null }) => (error ? <div className="error">{error}</div> : <div className="skel-wrap" aria-busy="true" aria-label="Loading"><div className="skel" style={{ height: 38, width: "38%" }} /><div className="skel" style={{ height: 120 }} /><div className="skel" style={{ height: 120 }} /><div className="skel" style={{ height: 80, width: "70%" }} /></div>);

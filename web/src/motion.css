@@ -1,0 +1,126 @@
+/* Motion and interaction for the app (all tabs). Every animation is switched off for people who ask
+   their device for reduced motion (bottom of this file). */
+
+:root { --ease: cubic-bezier(0.22, 1, 0.36, 1); --spring: cubic-bezier(0.34, 1.5, 0.64, 1); }
+html { scroll-behavior: smooth; }
+
+/* ---------- a page arrives: the heading first, then each block in turn */
+@keyframes m-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes m-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes m-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes m-ring { 0% { box-shadow: 0 0 0 0 rgba(63, 179, 127, 0.55); } 70%, 100% { box-shadow: 0 0 0 9px rgba(63, 179, 127, 0); } }
+@keyframes m-shimmer { 100% { transform: translateX(100%); } }
+@keyframes m-toast { from { opacity: 0; transform: translate(-50%, 16px) scale(0.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes m-ripple { to { transform: scale(2.6); opacity: 0; } }
+@keyframes m-tick { 0% { transform: scale(0.4); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+
+.page-in > * { animation: m-rise 520ms var(--ease) both; }
+.page-in > *:nth-child(2) { animation-delay: 60ms; }
+.page-in > *:nth-child(3) { animation-delay: 120ms; }
+.page-in > *:nth-child(4) { animation-delay: 180ms; }
+.page-in > *:nth-child(5) { animation-delay: 240ms; }
+.page-in > *:nth-child(n + 6) { animation-delay: 300ms; }
+.page-in .g-3 > *, .page-in .g-4 > *, .page-in .g-main > *, .page-in .g-split > *, .page-in .g-rules > * { animation: m-rise 560ms var(--ease) both; }
+.page-in .g-3 > *:nth-child(2), .page-in .g-4 > *:nth-child(2), .page-in .g-main > *:nth-child(2), .page-in .g-split > *:nth-child(2), .page-in .g-rules > *:nth-child(2) { animation-delay: 90ms; }
+.page-in .g-3 > *:nth-child(3), .page-in .g-4 > *:nth-child(3) { animation-delay: 170ms; }
+.page-in .g-4 > *:nth-child(4) { animation-delay: 250ms; }
+.list > .item { animation: m-rise 420ms var(--ease) both; }
+.list > .item:nth-child(2) { animation-delay: 40ms; } .list > .item:nth-child(3) { animation-delay: 80ms; }
+.list > .item:nth-child(4) { animation-delay: 120ms; } .list > .item:nth-child(5) { animation-delay: 160ms; }
+.list > .item:nth-child(n + 6) { animation-delay: 200ms; }
+
+/* ---------- things you can press */
+.btn { position: relative; overflow: hidden; transition: background-color 160ms, border-color 160ms, color 160ms, transform 160ms var(--ease), box-shadow 200ms; }
+.btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(18, 48, 58, 0.1); }
+.btn:not(:disabled):active { transform: translateY(0) scale(0.97); box-shadow: none; }
+.btn.primary:not(:disabled):hover { box-shadow: 0 6px 18px rgba(15, 98, 87, 0.28); }
+.btn .ripple { position: absolute; border-radius: 50%; background: currentColor; opacity: 0.22; transform: scale(0); pointer-events: none; animation: m-ripple 600ms ease-out forwards; }
+.linkbtn, a { transition: color 150ms, opacity 150ms; }
+:focus-visible { outline: 2px solid var(--green-2, #2a8c7d); outline-offset: 2px; border-radius: 6px; }
+.input, input, select, textarea { transition: border-color 160ms, box-shadow 200ms, background-color 160ms; }
+.input:focus, input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(42, 140, 125, 0.18); }
+
+/* ---------- cards and rows respond to the pointer */
+.card { transition: border-color 200ms, box-shadow 240ms, transform 240ms var(--ease), background-color 200ms; }
+.card.clickable:hover { transform: translateY(-2px); box-shadow: 0 10px 28px rgba(18, 48, 58, 0.09); }
+.card.clickable:active { transform: translateY(0) scale(0.995); }
+.list > .item, .checkrow, .steps-list li, .setup li { transition: background-color 180ms, padding 180ms var(--ease); }
+.list > .item:hover { background: rgba(15, 98, 87, 0.035); }
+.item.between { transition: background-color 180ms; }
+.item.between:hover { background: rgba(15, 98, 87, 0.03); }
+.chip { transition: background-color 200ms, color 200ms; }
+.tag { transition: transform 160ms var(--ease); }
+.tag:hover { transform: translateY(-1px); }
+
+/* ---------- the sidebar */
+.nav a { transition: background-color 200ms, color 200ms, border-color 200ms, transform 200ms var(--ease); }
+.nav a svg { transition: transform 260ms var(--spring); }
+.nav a:hover { transform: translateX(3px); }
+.nav a:hover svg { transform: scale(1.12) rotate(-4deg); }
+.nav a.on { animation: m-fade 240ms ease both; }
+.nav a.on svg { color: var(--green); }
+.nav .count { animation: m-pop 420ms var(--spring) both; }
+.status .dot:not(.off):not(.stop) { animation: m-ring 2.4s ease-out infinite; }
+.status { transition: background-color 300ms; }
+
+/* ---------- progress, ticks, numbers */
+.bar > i { transform-origin: left center; animation: m-grow 900ms var(--ease) both; transition: width 700ms var(--ease); }
+.bars i { transform-origin: bottom; animation: m-rise 600ms var(--ease) both; transition: height 600ms var(--ease), background-color 200ms; }
+.steps-list .tick.done, .setup .tick.done { animation: m-tick 420ms var(--spring) both; }
+.big { font-variant-numeric: tabular-nums; }
+
+/* ---------- toasts, dialogs, loading */
+.toast { animation: m-toast 320ms var(--spring) both; }
+.scrim { animation: m-fade 200ms ease both; }
+.skel { position: relative; overflow: hidden; border-radius: 10px; background: var(--line-2); }
+.skel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent); transform: translateX(-100%); animation: m-shimmer 1.3s infinite; }
+.skel-wrap { display: grid; gap: 16px; padding: 6px 0; }
+
+/* ---------- small screens: the menu becomes a bar along the bottom, like a phone app */
+@media (max-width: 860px) {
+  .side { position: static; height: auto; padding: 18px 16px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .status { margin-top: 16px; padding: 14px 16px; }
+  .side .signedin { margin-top: 12px; }
+  .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; display: flex; justify-content: space-around; gap: 0;
+    background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 24px rgba(18, 48, 58, 0.07); }
+  .nav a { flex: 1; min-width: 0; flex-direction: column; gap: 3px; padding: 7px 2px; font-size: 11.5px; text-align: center; border-radius: 12px; position: relative; }
+  .nav a:hover { transform: none; }
+  .nav svg { width: 21px; height: 21px; }
+  .nav a .count { position: absolute; top: 2px; right: 18%; margin: 0; }
+  .nav a.on { background: #e3f0ec; border-color: transparent; }
+  .main { padding: 22px 16px calc(92px + env(safe-area-inset-bottom)); }
+  .head h1 { font-size: 34px; }
+  .modal { padding: 22px 18px; }
+  .toast { bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(100vw - 28px); }
+  .setup { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
+  .item.between { flex-wrap: wrap; }
+  .btn { min-height: 40px; }
+}
+@media (max-width: 860px) {
+  .g-3 > *, .g-4 > *, .g-main > *, .g-split > *, .g-rules > *, .main > * { min-width: 0; }
+  .card { max-width: 100%; }
+  .tabs { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .tabs button { flex: none; }
+  table.t { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .g-main, .g-split, .g-rules, .g-3, .g-4 { grid-template-columns: minmax(0, 1fr) !important; }
+  .grid { min-width: 0; }
+  .big { font-size: clamp(28px, 8.5vw, 40px); }
+  .big.sm { font-size: clamp(22px, 6.4vw, 30px); overflow-wrap: anywhere; }
+  .stat-strip .row { flex-wrap: wrap; row-gap: 2px; }
+  .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .stat-strip > div { border-right: 0 !important; border-bottom: 1px solid var(--line); padding: 18px 20px !important; }
+  .stat-strip > div:nth-child(odd) { border-right: 1px solid var(--line) !important; }
+  .stat-strip > div:nth-last-child(-n + 2) { border-bottom: 0; }
+}
+@media (max-width: 520px) {
+  .item.between > .row, .item.between > span.row { flex-wrap: wrap; }
+  .input { max-width: 100%; }
+}
+
+/* ---------- reduced motion: show everything, move nothing */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
+}

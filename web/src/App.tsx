@@ -145,7 +145,7 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
             <button className="linkbtn" onClick={onSignOut}>Sign out</button>
           </div>
         </aside>
-        <main className="main">
+        <main className="main page-in" key={current}>
           {current === "overview" && <Overview />}
           {current === "approvals" && <Approvals selected={sub} />}
           {current === "activity" && <Activity />}
