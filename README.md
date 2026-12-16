@@ -8,6 +8,8 @@ The rules run on the server, inside the same database transaction that records e
 
 **Live:** [use-countersign.vercel.app](https://use-countersign.vercel.app) (web, sign in with Google) · API at `https://countersign-api.fly.dev`. The live app uses the demo bank: made-up accounts, no real money moves.
 
+**Demo video:** submitted with the hackathon entry, not stored in this repository. It walks through every page, and [the script that records it](docs/demo/recorder/) is here if you want to make your own.
+
 Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments track. All code in this repository was written during the hackathon.
 
 ## What it does
@@ -36,7 +38,8 @@ Owner (Telegram) ──► bot ────────────────�
                                                 ▼
                                Payout provider (Paystack, Flutterwave or demo bank)
                                                 ▲
-Agent (separate process, agent key) ──► /v1/agent API: due, pay, propose
+Agent: hosted by Countersign inside the API (no key to copy), or your own process with an agent key
+   └─ the same /v1/agent calls either way: due, pay, propose
    └─ injection guard, then a Claude review (can only make it stricter)
 ```
 
@@ -104,14 +107,17 @@ With no `VITE_SUPABASE_URL` set, the app runs in demo mode: "Open the demo compa
 
 ![Overview](docs/screenshots/overview.png)
 
-More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/first-company.png), [setup checklist](docs/screenshots/setup-checklist.png), [landing](docs/screenshots/landing.png), [how it works](docs/screenshots/how-it-works.png), [security](docs/screenshots/security.png), [docs](docs/screenshots/docs.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png).
+More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/first-company.png), [setup checklist](docs/screenshots/setup-checklist.png), [landing](docs/screenshots/landing.png), [how it works](docs/screenshots/how-it-works.png), [security](docs/screenshots/security.png), [docs](docs/screenshots/docs.png), [approvals](docs/screenshots/approvals.png), [activity](docs/screenshots/activity.png), [rules](docs/screenshots/rules.png), [bills](docs/screenshots/bills.png), [settings](docs/screenshots/settings.png).
+
+The app moves: pages fade in block by block, buttons lift and ripple under the pointer, numbers count up, loading shows skeletons, and on a phone the menu becomes a bottom tab bar. All of it is switched off for people who ask their device for reduced motion ([`motion.css`](web/src/motion.css), [`motion.ts`](web/src/motion.ts)).
 
 #### First visit
 
 1. **Sign in.** "Continue with Google" (or "Open the demo company" in demo mode). The same button creates the account.
 2. **Name your first company and draw its line**, over the dashboard shown blurred behind the card: per-payment limit, 24-hour limit and cash buffer. "Hire Countersign's agent now" is ticked by default; the agent's key is then shown once.
 3. **Finish setting up.** Straight after, the Overview shows the list to fill in (as Keel's "Finish setting up" and Sluice's "Get started"): fund the payout account above the cash buffer, add a payee (the bank's name is checked), list a bill, hire the agent, link Telegram, first bill paid. Each step opens in place and ticks off when done.
-4. **Several companies?** After sign-in you choose one; the company card at the top of the sidebar switches between them and adds more.
+4. **Who runs the agent?** By default Countersign does, inside the API, on a timer (`AGENT_INTERVAL_MINUTES`, 15 by default), so nobody copies a key anywhere. It makes the same calls through the same rules, and pausing or revoking stops it. To run your own agent instead, make a key in Settings.
+5. **Several companies?** After sign-in you choose one; the company card at the top of the sidebar switches between them and adds more.
 
 #### Turning on Google sign-in
 
@@ -129,8 +135,20 @@ More: [sign in](docs/screenshots/sign-in.png), [first company](docs/screenshots/
 | Overview | Payout balance with the next 14 days of bills against the cash buffer, what needs you, the agent's 24-hour spend, recent decisions, upcoming payments, active rules |
 | Approvals | Each payment waiting for you: the transfer, why it waits, every rule check, and Countersign / Reject / Reject and block payee |
 | Activity | Everything that happened, with who decided and the rule checked; filters, and Export to Excel |
-| Rules | Limits (changes need a reason and are logged), payees with their bank-name checks, rotating the agent key, pausing, linking Telegram |
+| Rules | Limits (changes need a reason and are logged) and payees with their bank-name checks |
+| Settings | The agent (hosted or self-run, last check-in, expiry, revoke), pause all payments, Telegram (opens the bot with the code filled in; unlink), rename the company, payout provider and balance, sign out |
 | Bills | Every listed bill, its next payments and the balance after each, shortfall warnings, and New bill (typed in, read from an invoice, or imported from Excel) |
+
+### Deploying (what the live site runs on)
+
+| Part | Where | Notes |
+|---|---|---|
+| Web app | Vercel, root `web/`, auto-deploys from `main` | Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`, `VITE_TELEGRAM_BOT`, `VITE_REPO_URL` |
+| API, hosted agent, Telegram bot | Fly.io machine ([`server/fly.toml`](server/fly.toml)) | Secrets: `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`. Env: `SUPABASE_URL`, `WEB_ORIGIN` (comma-separated site addresses), `PAYOUT_PROVIDER=demo` |
+| Database | Fly Managed Postgres | The server migrates on start |
+| Sign-in | Supabase Auth with Google | Set the Site URL and redirect URLs to the web address |
+
+`WEB_ORIGIN` decides which sites a browser may call the API from. Fly injects secrets when a machine is created or updated, not on a plain restart.
 
 ### With Docker
 
@@ -220,6 +238,9 @@ Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).
 - One payout account per deployment: every company pays from the same provider balance. A real product would connect each company's own account.
 - Monthly bills repeat on the same day of the month, moved to the last day in shorter months.
 - The demo bank's balance lives in memory and resets when the server restarts.
+- The hosted agent runs inside the API process: one API instance, one agent. Running several API instances needs a lock so two don't run the same round (the database still stops a double payment).
+- Paystack Transfers needs a registered business account on Paystack, even in test mode; the live site therefore runs on the demo bank. Paystack and Flutterwave are written to their docs but untested against live keys.
+- On Fly, the machine fetches the server code from this repository when it boots, so a restart takes about a minute.
 
 ## Built with
 

@@ -9,3 +9,10 @@ contracts/coverage/
 coverage.json
 .DS_Store
 web/dist/
+
+# Demo recordings are not committed
+docs/demo/*.mp4
+docs/demo/*.webm
+docs/demo/poster.png
+docs/demo/recorder/vid/
+docs/demo/recorder/phone/
