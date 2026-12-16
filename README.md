@@ -69,7 +69,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 89 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 91 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
