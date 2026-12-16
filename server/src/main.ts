@@ -22,8 +22,22 @@ const provider = providerFromEnv();
 const cs = new Countersign(db, provider, () => new Date(), notify);
 
 if (env.TELEGRAM_BOT_TOKEN) {
-  bot = new CountersignBot(cs, new TelegramClient(env.TELEGRAM_BOT_TOKEN), env.WEB_ORIGIN?.split(",")[0] ?? null);
+  const tg = new TelegramClient(env.TELEGRAM_BOT_TOKEN);
+  bot = new CountersignBot(cs, tg, env.WEB_ORIGIN?.split(",")[0] ?? null);
   void bot.start();
+  // The command menu Telegram shows next to the message box.
+  void tg
+    .call("setMyCommands", {
+      commands: [
+        { command: "pending", description: "Bills waiting for your countersignature" },
+        { command: "due", description: "Bills due in the next 14 days" },
+        { command: "forecast", description: "Balance against bills, next 14 days" },
+        { command: "balance", description: "Payout account balance" },
+        { command: "pause", description: "Stop every payment (unpause in the app)" },
+        { command: "link", description: "Link a company: /link CODE from the app" },
+      ],
+    })
+    .catch((e) => console.warn("Telegram command menu not set:", e instanceof Error ? e.message : e));
   console.log("Telegram bot is listening.");
 }
 
