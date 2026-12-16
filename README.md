@@ -20,6 +20,7 @@ Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments t
 - **A second look that can only say "wait".** Before paying alone, the agent checks the bill's text for instructions aimed at software, then asks Claude for a quick review. Either can turn a payment into a request for the owner. Neither can release a payment the rules hold back.
 - **Countersign on Telegram.** Alerts with **Countersign**, **Reject** and **Reject and block payee**. Countersigning asks once more before money moves. `/pause` stops the agent from your phone; unpausing is done only in the app.
 - **No means no.** A bill period the owner rejects stays closed until the owner reopens it, so the agent can't ask again every round. A bill more than 30 days overdue also goes to the owner.
+- **Hosted or self-run agent.** By default Countersign runs the agent for each company on a timer, so there is no key to look after. It makes the same four calls through the same rules, and pausing or revoking stops it. Anyone who prefers can run the agent themselves with a 30-day key.
 - **Looks ahead.** A 14-day forecast of bills against the balance, and a Telegram warning before money runs short or the agent's key ends.
 - **Excel in and out.** Import up to 50 bills from an Excel workbook (or CSV), with every line checked before anything is saved; a template is provided. Download a treasury report as an Excel workbook for any period, with nine sheets: Summary, Activity, Ledger, Upcoming, Forecast, Payees, Bills, Rule changes and Accounts. [See a sample](docs/sample-treasury-report.xlsx).
 - **A record that can't be edited.** Every decision, payment and rule change goes in an append-only audit log. The database refuses to change or delete its rows.
@@ -68,7 +69,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 87 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 89 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev

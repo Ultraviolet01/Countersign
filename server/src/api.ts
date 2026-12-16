@@ -9,7 +9,7 @@ import { billsFromTable, parseCsv, tableFromXlsx } from "./bill-import.ts";
 import { buildReport, describe, lookups, toXlsx, who } from "./report.ts";
 import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
-import { Countersign, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
+import { Countersign, HOSTED_LABEL, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
 import { line, prose } from "./text.ts";
 
 type Env = { Variables: { company: Company; actor: string; tokenId: string; me: { userId: string; email: string | null } } };
@@ -433,8 +433,10 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
 
   owner.get("/companies/:id/agent-keys", async (c) => c.json({ keys: await cs.agentTokens(id(c)) }));
   owner.post("/companies/:id/agent-keys", async (c) => {
-    const b = z.object({ label: line(60).default("agent"), days: z.number().int().min(1).max(365).default(30) }).parse(await c.req.json().catch(() => ({})));
-    const t = await cs.createAgentToken(id(c), actor(c), b.label, b.days);
+    const b = z.object({ label: line(60).default("agent"), days: z.number().int().min(1).max(365).default(30), hosted: z.boolean().default(false) }).parse(await c.req.json().catch(() => ({})));
+    // A hosted agent runs inside Countersign: its key is never shown and never leaves the server.
+    const t = await cs.createAgentToken(id(c), actor(c), b.hosted ? HOSTED_LABEL : b.label, b.hosted ? Math.max(b.days, 90) : b.days);
+    if (b.hosted) return c.json({ id: t.id, token: null, hosted: true, expires_at: t.expiresAt, note: "Countersign runs the agent for you. There is no key to store." }, 201);
     return c.json({ id: t.id, token: t.token, expires_at: t.expiresAt, note: "Shown once. Store it as the agent's COUNTERSIGN_AGENT_KEY." }, 201);
   });
   owner.delete("/companies/:id/agent-keys/:keyId", async (c) => {
@@ -476,7 +478,7 @@ const publicPayee = (p: Payee) => {
   return { ...rest, account_number_masked: maskAccount(p.account_number) };
 };
 
-const publicDueItem = (i: Awaited<ReturnType<Countersign["due"]>>[number]) => ({
+export const publicDueItem = (i: Awaited<ReturnType<Countersign["due"]>>[number]) => ({
   bill_id: i.bill.id,
   period: i.period,
   due_at: i.dueAt,

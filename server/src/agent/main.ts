@@ -5,7 +5,7 @@ import { ClaudeReviewer } from "./review.ts";
 const base = process.env.COUNTERSIGN_API_URL ?? "http://localhost:8787";
 const key = process.env.COUNTERSIGN_AGENT_KEY;
 if (!key) {
-  console.error("Set COUNTERSIGN_AGENT_KEY (create one in the app: Rules, "Hire the agent: make a key").");
+  console.error("Set COUNTERSIGN_AGENT_KEY (create one in the app: Rules, Hire the agent).");
   process.exit(1);
 }
 const minutes = Number(process.env.AGENT_INTERVAL_MINUTES ?? 15);

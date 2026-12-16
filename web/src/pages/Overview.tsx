@@ -346,7 +346,7 @@ function Setup({ company, setup, balance, onPayee, onBill }: { company: string; 
     fund: <button className="btn small" onClick={() => go("#/app/bills")}>See what's due</button>,
     payee: <button className="btn primary small" onClick={onPayee}>Add payee</button>,
     bill: <button className="btn small" onClick={onBill}>New bill</button>,
-    agent: <button className="btn small" onClick={() => api.hireAgent(co.id, "agent", 30).then((k) => setKey({ token: k.token, expires: k.expires_at }), (e) => toast(errorText(e)))}>Hire the agent</button>,
+    agent: <button className="btn small" onClick={() => api.hireAgent(co.id, "agent", 90, true).then(() => (toast("Countersign is running the agent for you."), refresh()), (e) => toast(errorText(e)))}>Hire the agent</button>,
     telegram: <button className="btn small" onClick={() => api.telegramLink(co.id).then(setLink, (e) => toast(errorText(e)))}>Link Telegram</button>,
   };
   const next = steps.find((x) => !x.done);

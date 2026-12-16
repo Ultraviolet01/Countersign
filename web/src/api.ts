@@ -256,7 +256,7 @@ export const api = {
   activity: (id: string, period = "30d") => call<{ items: ActivityItem[] }>("GET", `${co(id)}/activity?period=${period}`),
 
   agentKeys: (id: string) => call<{ keys: AgentKey[] }>("GET", `${co(id)}/agent-keys`),
-  hireAgent: (id: string, label = "agent", days = 30) => call<{ id: string; token: string; expires_at: string; note: string }>("POST", `${co(id)}/agent-keys`, { label, days }),
+  hireAgent: (id: string, label = "agent", days = 30, hosted = false) => call<{ id: string; token: string | null; hosted?: boolean; expires_at: string; note: string }>("POST", `${co(id)}/agent-keys`, { label, days, hosted }),
   fireAgent: (id: string, keyId: string) => call<{ ok: boolean }>("DELETE", `${co(id)}/agent-keys/${keyId}`),
   telegramLink: (id: string) => call<{ code: string; expires_in_minutes: number; instructions: string }>("POST", `${co(id)}/telegram-link`),
 

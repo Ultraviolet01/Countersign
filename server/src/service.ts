@@ -115,6 +115,8 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 /** Provider-safe reference: lowercase letters, digits and underscores, 35 characters. */
 const newReference = () => "cs_" + randomUUID().replace(/-/g, "");
 
+export const HOSTED_LABEL = "hosted";
+
 export class Countersign {
   constructor(
     readonly db: Db,
@@ -702,6 +704,19 @@ export class Countersign {
 
   async agentTokens(companyId: string) {
     return this.db.query(`SELECT id, label, expires_at, revoked_at, last_used_at, created_at FROM agent_tokens WHERE company_id = $1 ORDER BY created_at DESC`, [companyId]);
+  }
+
+  /** Companies whose agent runs inside Countersign: a live key labelled "hosted". */
+  async hostedAgents(): Promise<{ companyId: string; tokenId: string }[]> {
+    const rows = await this.db.query<{ id: string; company_id: string }>(
+      `SELECT id, company_id FROM agent_tokens WHERE label = $1 AND revoked_at IS NULL AND expires_at > $2`,
+      [HOSTED_LABEL, this.now()],
+    );
+    return rows.map((r) => ({ companyId: r.company_id, tokenId: r.id }));
+  }
+
+  async touchAgentToken(tokenId: string) {
+    await this.db.query(`UPDATE agent_tokens SET last_used_at = $2 WHERE id = $1`, [tokenId, this.now()]);
   }
 
   async authenticateAgent(token: string): Promise<{ companyId: string; tokenId: string } | null> {

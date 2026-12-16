@@ -128,8 +128,9 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
       const { company } = await api.createCompany(name.trim(), limits);
       if (hire) {
         try {
-          const k = await api.hireAgent(company.id, "agent", 30);
-          setKey({ company, token: k.token, expires: k.expires_at });
+          const k = await api.hireAgent(company.id, "agent", 90, true);
+          if (k.token) setKey({ company, token: k.token, expires: k.expires_at });
+          else onCreated(company);
           return;
         } catch (e) {
           toast(`Company created; the agent wasn't hired (${errorText(e)}). Hire it from Rules.`);
@@ -171,7 +172,7 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
       </div>
       <label className="check" style={{ marginTop: 14 }}>
         <input type="checkbox" checked={hire} onChange={(e) => setHire(e.target.checked)} />
-        <span><strong style={{ fontWeight: 500 }}>Hire Countersign's agent now.</strong> Makes a 30-day agent key that can only pay bills you list, to the account on file, inside this line.</span>
+        <span><strong style={{ fontWeight: 500 }}>Hire Countersign's agent now.</strong> Countersign runs it for you, so there is no key to look after. It can only pay bills you list, to the account on file, inside this line.</span>
       </label>
       <div className="facts">
         <div><span>The agent</span><span>Pays listed bills inside your line; sends the rest to you</span></div>

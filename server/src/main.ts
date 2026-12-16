@@ -6,6 +6,7 @@ import { embedded, migrate, postgres, type Db } from "./db/index.ts";
 import { ClaudeInvoiceReader } from "./invoices.ts";
 import { providerFromEnv } from "./providers/index.ts";
 import { Countersign, type NotifyEvent } from "./service.ts";
+import { runHostedRounds } from "./agent/hosted.ts";
 import { CountersignBot, TelegramClient } from "./telegram/bot.ts";
 
 const env = process.env;
@@ -49,6 +50,12 @@ setInterval(() => {
 const sweep = () => cs.sweepAlerts().catch((e) => console.error("alert sweep failed:", (e as Error).message));
 setInterval(sweep, Number(env.ALERT_SWEEP_MINUTES ?? 15) * 60_000);
 setTimeout(sweep, 10_000);
+
+// Hosted agents: for companies that let Countersign run their agent, check what is due on a timer.
+const hostedMs = Number(env.AGENT_INTERVAL_MINUTES ?? 15) * 60_000;
+const hosted = () => runHostedRounds(cs).catch((e) => console.error("hosted agent round failed:", (e as Error).message));
+setInterval(hosted, hostedMs);
+setTimeout(hosted, 15_000);
 
 const port = Number(env.PORT ?? 8787);
 serve({ fetch: app.fetch, port });

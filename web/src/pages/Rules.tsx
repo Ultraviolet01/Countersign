@@ -61,7 +61,7 @@ export default function Rules() {
         </div>
       </div>
 
-      <AgentBand company={company} hasKey={Boolean(agentKey)} keyLabel={agentKey ? `Key "${agentKey.label}", ends ${shortDate(agentKey.expires_at)}` : "No agent key yet"} onDone={refresh} />
+      <AgentBand company={company} hasKey={Boolean(agentKey)} keyLabel={agentKey ? `${agentKey.label === "hosted" ? "Hosted agent" : `Key "${agentKey.label}"`}, ends ${shortDate(agentKey.expires_at)}` : "No agent key yet"} onDone={refresh} />
       {adding && <AddPayeeModal onClose={() => setAdding(false)} />}
     </>
   );
@@ -220,11 +220,20 @@ function AgentBand({ company, hasKey, keyLabel, onDone }: { company: Company; ha
   const [token, setToken] = useState<string | null>(null);
   const [link, setLink] = useState<{ code: string; instructions: string } | null>(null);
   const bot = import.meta.env.VITE_TELEGRAM_BOT as string | undefined;
+  const hire = async () => {
+    try {
+      await api.hireAgent(company.id, "agent", 90, true);
+      toast("Countersign is running the agent for you. It checks every 15 minutes.");
+      onDone();
+    } catch (e) {
+      toast(errorText(e));
+    }
+  };
   const rotate = async () => {
-    if (hasKey && !confirm("Make a new agent key? The old one stops working at once, so update the agent with the new key.")) return;
+    if (hasKey && !confirm("Make a new agent key to run yourself? Any agent running now, hosted or not, stops at once, so update your own agent with the new key.")) return;
     try {
       const r = await api.hireAgent(company.id, "agent", 30);
-      setToken(r.token);
+      if (r.token) setToken(r.token);
       onDone();
     } catch (e) {
       toast(errorText(e));
@@ -243,7 +252,8 @@ function AgentBand({ company, hasKey, keyLabel, onDone }: { company: Company; ha
         <button className="btn ghost-dark" style={{ color: "#f08b7c", borderColor: "#6b3a35" }} onClick={() => (company.paused ? api.unpause(company.id) : api.pause(company.id)).then(() => (toast(company.paused ? "Payments resumed." : "Paused. The agent will pay nothing until you resume."), onDone()), (e) => toast(errorText(e)))}>
           {company.paused ? "Resume payments" : "Pause all payments"}
         </button>
-        <button className="btn ghost-dark" onClick={rotate}>{hasKey ? "Rotate agent key" : "Hire the agent: make a key"}</button>
+        <button className="btn ghost-dark" onClick={hire}>{hasKey ? "Hire the agent again (hosted)" : "Hire the agent (Countersign runs it)"}</button>
+        <button className="btn ghost-dark" onClick={rotate}>Run it myself: make a key</button>
         <button className="btn ghost-dark" onClick={() => api.telegramLink(company.id).then(setLink, (e) => toast(errorText(e)))}>{company.telegram_chat_id ? "Link Telegram again" : "Link Telegram"}</button>
       </div>
       {token && (
