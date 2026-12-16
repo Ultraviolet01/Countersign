@@ -197,7 +197,7 @@ The owner API is under `/v1` and takes `Authorization: Bearer <Supabase access t
 | GET, POST, DELETE | `/v1/companies/:id/agent-keys` | Hire or fire the agent |
 | POST | `/v1/companies/:id/telegram-link` | One-time code for `/link` in the bot |
 | POST | `/v1/companies/:id/invoices/read` | Multipart `file`: an invoice becomes a draft bill |
-| GET | `/v1/banks` | Nigerian banks and codes |
+| GET | `/v1/banks?currency=` | Banks and codes for a currency (default NGN) |
 
 The agent API is `/v1/agent/me`, `/v1/agent/due`, `/v1/agent/check`, `/v1/agent/pay` and `/v1/agent/propose`, with `Authorization: Bearer cs_agent_...`.
 
