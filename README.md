@@ -6,6 +6,8 @@ Small businesses in Nigeria pay rent, salaries, hosting and suppliers by hand, a
 
 The rules run on the server, inside the same database transaction that records each payment. The agent only holds a key to a narrow API, never the bank keys. So even if the AI is tricked by an invoice, or its key is stolen, it can't pay anything the rules wouldn't allow.
 
+**Live:** [countersign-ashen.vercel.app](https://countersign-ashen.vercel.app) (web, sign in with Google) · API at `https://countersign-api.fly.dev`. The live app uses the demo bank: made-up accounts, no real money moves.
+
 Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments track. All code in this repository was written during the hackathon.
 
 ## What it does
