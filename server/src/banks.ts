@@ -36,7 +36,8 @@ export const NIGERIAN_BANKS: { code: string; name: string; aliases: string[] }[]
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(plc|limited|ltd|nigeria|nig|mfb|microfinance bank)\b/g, " ").replace(/\s+/g, " ").trim();
 
 /** Bank code for a bank name as written on an invoice, or null if unsure. */
-export function bankCodeFor(name: string | null | undefined): string | null {
+export function bankCodeFor(name: string | null | undefined, currency = "NGN"): string | null {
+  const NIGERIAN_BANKS = banksFor(currency);
   if (!name) return null;
   const n = norm(name);
   if (!n) return null;
@@ -50,4 +51,50 @@ export function bankCodeFor(name: string | null | undefined): string | null {
   return null;
 }
 
-export const bankName = (code: string) => NIGERIAN_BANKS.find((b) => b.code === code)?.name ?? null;
+export const bankName = (code: string, currency = "NGN") => banksFor(currency).find((b) => b.code === code)?.name ?? null;
+
+type Bank = { code: string; name: string; aliases: string[] };
+/** Banks per currency. NGN is the full list above; the others are the commonly used banks and match the demo bank's accounts. A live provider's own list is the authority. */
+const OTHER_BANKS: Record<string, Bank[]> = {
+  GHS: [
+    { code: "GCB", name: "GCB Bank", aliases: ["gcb"] },
+    { code: "ECO", name: "Ecobank Ghana", aliases: ["ecobank ghana"] },
+    { code: "SCB", name: "Stanbic Bank Ghana", aliases: ["stanbic ghana"] },
+    { code: "ABG", name: "Absa Bank Ghana", aliases: ["absa ghana"] },
+    { code: "MTN", name: "MTN Mobile Money", aliases: ["mtn momo", "momo"] },
+  ],
+  KES: [
+    { code: "KCB", name: "KCB Bank", aliases: ["kenya commercial bank"] },
+    { code: "EQT", name: "Equity Bank", aliases: ["equity"] },
+    { code: "COP", name: "Co-operative Bank of Kenya", aliases: ["coop bank", "co-op bank"] },
+    { code: "NCB", name: "NCBA Bank", aliases: ["ncba"] },
+    { code: "MPS", name: "M-Pesa", aliases: ["mpesa", "m pesa"] },
+  ],
+  ZAR: [
+    { code: "ABS", name: "Absa Bank", aliases: ["absa"] },
+    { code: "FNB", name: "First National Bank", aliases: ["fnb"] },
+    { code: "NED", name: "Nedbank", aliases: ["nedbank"] },
+    { code: "STD", name: "Standard Bank", aliases: ["standard bank sa"] },
+    { code: "CAP", name: "Capitec Bank", aliases: ["capitec"] },
+  ],
+  USD: [
+    { code: "CHS", name: "Chase", aliases: ["jpmorgan chase", "jp morgan"] },
+    { code: "BOA", name: "Bank of America", aliases: ["bofa"] },
+    { code: "WFB", name: "Wells Fargo", aliases: ["wells fargo"] },
+    { code: "CIT", name: "Citibank", aliases: ["citi"] },
+  ],
+  GBP: [
+    { code: "BAR", name: "Barclays", aliases: ["barclays bank"] },
+    { code: "HSB", name: "HSBC UK", aliases: ["hsbc"] },
+    { code: "LLO", name: "Lloyds Bank", aliases: ["lloyds"] },
+    { code: "NWB", name: "NatWest", aliases: ["national westminster"] },
+  ],
+  EUR: [
+    { code: "DEU", name: "Deutsche Bank", aliases: ["deutsche"] },
+    { code: "BNP", name: "BNP Paribas", aliases: ["bnp"] },
+    { code: "ING", name: "ING", aliases: ["ing bank"] },
+    { code: "SAN", name: "Banco Santander", aliases: ["santander"] },
+  ],
+};
+
+export const banksFor = (currency: string): Bank[] => (currency === "NGN" || !OTHER_BANKS[currency] ? NIGERIAN_BANKS : OTHER_BANKS[currency]!);

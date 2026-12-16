@@ -2,8 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { TransferRejected, type PayeeAccount, type Provider, type TransferRequest, type TransferResult, type TransferStatus } from "./types.ts";
 
 /**
- * Flutterwave Transfers (NGN), v3 API. Flutterwave takes amounts in naira, so
- * kobo are divided by 100 on the way out and multiplied on the way in.
+ * Flutterwave Transfers, v3 API. Flutterwave takes amounts in major units, so
+ * minor units are divided by 100 on the way out and multiplied on the way in.
+ * NGN is the tested rail; other currencies depend on the Flutterwave account.
  *
  * Test mode: transfers to the test accounts (Access Bank 044, 0690000031 to
  * 0690000041) stay pending unless the reference ends in a mock suffix, for
@@ -45,8 +46,8 @@ export class FlutterwaveProvider implements Provider {
     return null; // Flutterwave transfers take the account details directly.
   }
 
-  async getBalance() {
-    const r = await this.call("GET", "/balances/NGN");
+  async getBalance(currency = "NGN") {
+    const r = await this.call("GET", `/balances/${encodeURIComponent(currency)}`);
     if (!r.ok) throw new Error(`Flutterwave balance failed: ${r.json.message ?? r.status}`);
     return Math.round(Number(r.json.data?.available_balance ?? 0) * 100);
   }
@@ -56,8 +57,8 @@ export class FlutterwaveProvider implements Provider {
       account_bank: req.payee.bankCode,
       account_number: req.payee.accountNumber,
       amount: req.amount / 100,
-      currency: "NGN",
-      debit_currency: "NGN",
+      currency: req.currency,
+      debit_currency: req.currency,
       narration: req.narration.slice(0, 100),
       reference: this.ref(req.reference),
     });

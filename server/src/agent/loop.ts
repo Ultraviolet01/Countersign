@@ -4,6 +4,7 @@
  * database or the payout provider's keys, so a compromised agent can only
  * do what /v1/agent allows, and the backend re-checks every rule.
  */
+import { money } from "../currency.ts";
 import { injectionGuard, type Reviewer } from "./review.ts";
 
 export interface DueItem {
@@ -11,6 +12,7 @@ export interface DueItem {
   period: number;
   due_at: string;
   amount: number;
+  currency?: string;
   memo: string;
   critical: boolean;
   source: string;
@@ -43,7 +45,6 @@ export interface AgentOptions {
   log?: (line: string) => void;
 }
 
-const naira = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 
 /** One pass over the bills that are due. Safe to run as often as you like. */
 export async function runRound(api: AgentApi, opts: AgentOptions = {}): Promise<RoundResult> {
@@ -58,7 +59,7 @@ export async function runRound(api: AgentApi, opts: AgentOptions = {}): Promise<
   }
   const items = await api.due(opts.horizonDays ?? 14);
   for (const it of items) {
-    const label = `${it.payee.name} ${naira(it.amount)} (${it.memo || "bill"}, period ${it.period})`;
+    const label = `${it.payee.name} ${money(it.amount, it.currency)} (${it.memo || "bill"}, period ${it.period})`;
     try {
       const d = it.decision;
       if (d.outcome === "refuse") {
@@ -97,6 +98,7 @@ export async function runRound(api: AgentApi, opts: AgentOptions = {}): Promise<
             bankNameOnAccount: it.payee.bank_name_on_account,
             nameCheck: it.payee.name_check,
             amountNaira: it.amount / 100,
+            currency: it.currency,
             dueDate: it.due_at.slice(0, 10),
             memo: it.memo,
             source: it.source,

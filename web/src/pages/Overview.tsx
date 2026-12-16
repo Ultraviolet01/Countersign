@@ -5,7 +5,7 @@ import { go, useCompany } from "../App.tsx";
 import { AddPayeeModal, ExportModal, NewBillModal } from "../components/forms.tsx";
 import { Chip, Icon, LineMark, Loading, Modal, errorText, toast, useLoad } from "../components/ui.tsx";
 import { ACTIVITY_TONE, reason } from "../reasons.ts";
-import { age, ago, amount, compact, longToday, naira, plural, shortDate } from "../format.ts";
+import { age, ago, amount, baseCurrency, compact, longToday, naira, plural, shortDate } from "../format.ts";
 
 const DAY = 86_400_000;
 
@@ -59,7 +59,7 @@ export default function Overview() {
           <div className="muted">Payout account balance</div>
           <div className="row" style={{ alignItems: "baseline", marginTop: 6 }}>
             <span className="big">{co.balance === null ? "—" : amount(co.balance)}</span>
-            <span className="muted">NGN</span>
+            <span className="muted">{baseCurrency()}</span>
           </div>
           <div className="between" style={{ marginTop: 6 }}>
             <span className="muted">{plural(due.length, "bill")} due in the next 14 days, {naira(outNext)} out</span>
@@ -84,7 +84,7 @@ export default function Overview() {
                 <a key={p.id} href={`#/app/approvals/${p.id}`} className="card" style={{ display: "block", padding: "16px 18px", marginTop: 14, color: "inherit" }}>
                   <div className="between">
                     <strong style={{ fontWeight: 500 }}>Pay {p.payee_name}</strong>
-                    <span className="num">{naira(p.amount)}</span>
+                    <span className="num">{naira(p.amount, { currency: p.currency })}</span>
                   </div>
                   <div className="muted" style={{ fontSize: 14, marginTop: 4 }}>{reason(p.reason_code)}{p.memo ? `, ${p.memo}` : ""}</div>
                 </a>
@@ -151,7 +151,7 @@ export default function Overview() {
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.what.replace(/^Settled: /, "")}</span>
                   </div>
                   <div className="row" style={{ flex: "none" }}>
-                    {a.amount !== null && <span className="num">{naira(Math.round(Math.abs(a.amount) * 100))}</span>}
+                    {a.amount !== null && <span className="num">{naira(Math.round(Math.abs(a.amount) * 100), { currency: a.currency })}</span>}
                     <span className="muted" style={{ fontSize: 14 }}>{age(a.at)} ago</span>
                   </div>
                 </div>
@@ -247,7 +247,7 @@ function StatCard(p: { title: string; sub: string; tag: string; value: string; u
       </div>
       <div className="row" style={{ alignItems: "baseline", marginTop: 18 }}>
         <span className="big md">{p.value}</span>
-        <span className="muted">{p.unit ?? "NGN"}</span>
+        <span className="muted">{p.unit ?? baseCurrency()}</span>
       </div>
       <div className="bar" style={{ marginTop: 14 }}><i style={{ width: `${Math.round(p.fill * 100)}%`, background: p.warn ? "var(--gold)" : undefined }} /></div>
       <div style={{ margin: "10px 0 14px", fontSize: 15 }}>{p.note}</div>

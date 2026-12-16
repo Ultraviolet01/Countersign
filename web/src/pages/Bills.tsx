@@ -3,7 +3,7 @@ import { api, type Bill, type Company, type DueItem, type Forecast, type Payee, 
 import { go, useCompany } from "../App.tsx";
 import { NewBillModal } from "../components/forms.tsx";
 import { Chip, Loading, errorText, toast, useLoad } from "../components/ui.tsx";
-import { REPEATS, amount, naira, plural, shortDate } from "../format.ts";
+import { REPEATS, amount, baseCurrency, naira, plural, shortDate } from "../format.ts";
 import { reason } from "../reasons.ts";
 
 const DAY = 86_400_000;
@@ -39,8 +39,8 @@ export default function Bills({ selected }: { selected?: string }) {
       </div>
 
       <div className="card stat-strip" style={{ padding: 0, display: "grid", gridTemplateColumns: "repeat(4, 1fr)" }}>
-        <Stat label="Payout account" value={balance === null ? "—" : amount(balance)} unit="NGN" note="Paystack balance, now" />
-        <Stat label="Above the cash buffer" value={balance === null ? "—" : amount(Math.max(0, balance - f.cash_buffer))} unit="NGN" note={`${naira(f.cash_buffer)} held back as the buffer`} />
+        <Stat label="Payout account" value={balance === null ? "—" : amount(balance)} unit={baseCurrency()} note="Payout account balance, now" />
+        <Stat label="Above the cash buffer" value={balance === null ? "—" : amount(Math.max(0, balance - f.cash_buffer))} unit={baseCurrency()} note={`${naira(f.cash_buffer)} held back as the buffer`} />
         <Stat label="Shortfalls ahead" value={String(shortDays.length)} note={shortDays[0] ? `First on ${shortDate(shortDays[0].date)}, next ${AHEAD} days` : `None in the next ${AHEAD} days`} warn={shortDays.length > 0} />
         <Stat label="Agent key" value={agentKey ? String(keyDays) : "—"} unit={agentKey ? "days left" : ""} note={agentKey ? `Ends ${shortDate(agentKey.expires_at)}; rotate it in Settings` : "Hire the agent in Settings"} warn={Boolean(agentKey) && keyDays <= 3} />
       </div>
@@ -114,8 +114,8 @@ function BillCard({ b, on, next, f }: { b: Bill; on: boolean; next?: DueItem; f:
       <div className="between" style={{ marginTop: 16, alignItems: "flex-end" }}>
         <div>
           <div className="row" style={{ alignItems: "baseline" }}>
-            <span className="big sm">{amount(b.amount)}</span>
-            <span className="muted">NGN</span>
+            <span className="big sm">{amount(b.amount, b.currency)}</span>
+            <span className="muted">{b.currency}</span>
           </div>
           <div style={{ fontSize: 14, marginTop: 4 }}>{next ? `Next due ${shortDate(next.due_at)}` : "No payment due soon"}{b.critical ? ", critical" : ""}</div>
         </div>
@@ -142,8 +142,8 @@ function Detail({ b, company, payee, bankName, items, f, balance, open, onCancel
         <button className="btn" onClick={() => confirm(`Cancel the ${b.payee_name} bill? The agent will never pay it again.`) && onCancel()}>Cancel bill</button>
       </div>
       <div className="row" style={{ alignItems: "baseline", marginTop: 10 }}>
-        <span className="big">{amount(b.amount)}</span>
-        <span className="muted">NGN each time</span>
+        <span className="big">{amount(b.amount, b.currency)}</span>
+        <span className="muted">{b.currency} each time</span>
       </div>
 
       <div className="between" style={{ marginTop: 22, paddingBottom: 12, borderBottom: "1px solid var(--line)" }}>
@@ -199,7 +199,7 @@ function Detail({ b, company, payee, bankName, items, f, balance, open, onCancel
       </div>
       <div className="kv"><span>Payee</span><span>{payee ? (payee.status === "allowed" ? "Approved" : payee.status === "blocked" ? "Blocked" : "Not approved yet: first payment comes to you") : "—"}</span></div>
       <div className="kv"><span>Bank's name on the account</span><span>{payee?.resolved_name ?? "Not returned"}{payee?.name_check === "mismatch" ? " (doesn't match)" : ""}</span></div>
-      <div className="kv"><span>Paid alone up to</span><span>{b.amount > company.per_payment_cap ? `No: over your ${naira(company.per_payment_cap)} limit, so you countersign` : `Yes, under your ${naira(company.per_payment_cap)} limit`}</span></div>
+      <div className="kv"><span>Paid alone up to</span><span>{b.currency !== company.currency ? `No: it is in ${b.currency} and your limits are in ${company.currency}, so you countersign` : b.amount > company.per_payment_cap ? `No: over your ${naira(company.per_payment_cap)} limit, so you countersign` : `Yes, under your ${naira(company.per_payment_cap)} limit`}</span></div>
       <div className="kv"><span>Critical</span><span>{b.critical ? "Yes: paid before other bills" : "No"}</span></div>
       <div className="kv"><span>Repeats</span><span>{REPEATS[b.interval_months] ?? `Every ${b.interval_months} months`}{b.periods ? `, ${plural(b.periods, "time")}` : ""}, from {shortDate(b.first_due)}</span></div>
       <div className="kv"><span>Listed from</span><span>{b.source === "invoice" ? "An invoice Claude read" : b.source === "import" ? "An Excel import" : "Typed in"}</span></div>

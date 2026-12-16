@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type ActivityItem } from "../api.ts";
 import { useCompany } from "../App.tsx";
 import { Chip, Loading, errorText, toast, useLoad } from "../components/ui.tsx";
-import { amount, dateTime, naira } from "../format.ts";
+import { amount, baseCurrency, dateTime, naira } from "../format.ts";
 import { ACTIVITY_TONE } from "../reasons.ts";
 
 const TABS: [string, string, (a: ActivityItem) => boolean][] = [
@@ -48,7 +48,7 @@ export default function Activity() {
       </div>
 
       <div className="grid g-4">
-        <Stat label={`Paid, ${periodName}`} value={amount(Math.round(moved * 100))} unit="NGN" />
+        <Stat label={`Paid, ${periodName}`} value={amount(Math.round(moved * 100))} unit={baseCurrency()} />
         <Stat label="Handled alone" value={`${paidAgent.length} of ${handled}`} unit={handled ? `${pct}%` : ""} tone="green" />
         <Stat label="Waited for you" value={String(sent.length)} unit={openCount ? `${openCount} still open` : `${countersigned.length} countersigned`} tone="gold" />
         <Stat label="Refused by the rules" value={String(refused.length)} unit={refused.length ? topReason(refused) : "none"} tone="red" />
@@ -76,7 +76,7 @@ export default function Activity() {
                 <tr key={a.id} title={a.explanation || undefined}>
                   <td className="muted" style={{ whiteSpace: "nowrap" }}>{dateTime(a.at)}</td>
                   <td style={{ minWidth: 260 }}>{a.what}<div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{a.type}</div></td>
-                  <td className="right num nowrap" style={{ color: a.amount !== null && a.amount > 0 ? "var(--green)" : undefined }}>{a.amount === null ? "—" : naira(Math.round(a.amount * 100), { sign: true, symbol: false })}</td>
+                  <td className="right num nowrap" style={{ color: a.amount !== null && a.amount > 0 ? "var(--green)" : undefined }}>{a.amount === null ? "—" : naira(Math.round(a.amount * 100), { sign: true, symbol: a.currency !== baseCurrency(), currency: a.currency })}</td>
                   <td className="nowrap"><Chip tone={outcomeTone(a)}>{a.outcome}</Chip></td>
                   <td className="nowrap">{a.decided_by}</td>
                   <td className="muted">{a.rule || "—"}</td>

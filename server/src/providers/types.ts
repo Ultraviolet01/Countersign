@@ -8,11 +8,13 @@ export interface PayeeAccount {
   accountNumber: string;
   resolvedName: string | null;
   recipientRef: string | null;
+  currency?: string;
 }
 
 export interface TransferRequest {
   reference: string; // our idempotency key; the provider must refuse a repeat
-  amount: number; // kobo
+  amount: number; // minor units of `currency`
+  currency: string;
   payee: PayeeAccount;
   narration: string;
 }
@@ -37,8 +39,8 @@ export interface Provider {
   resolveAccount(bankCode: string, accountNumber: string): Promise<string | null>;
   /** Some providers need a recipient created once per payee. Returns its id, or null. */
   prepareRecipient(payee: PayeeAccount): Promise<string | null>;
-  /** Kobo available to pay out. */
-  getBalance(): Promise<number>;
+  /** Minor units of `currency` available to pay out. */
+  getBalance(currency?: string): Promise<number>;
   /**
    * Send money. Throws TransferRejected if nothing was sent; any other error
    * means the outcome is unknown and the payment stays pending until checked.

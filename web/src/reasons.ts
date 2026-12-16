@@ -18,6 +18,7 @@ export const REASON: Record<string, string> = {
   unusual_amount: "Unusual amount for this payee",
   insufficient_balance: "Not enough money",
   below_cash_buffer: "Would go under the cash buffer",
+  foreign_currency: "In another currency than your limits",
   agent_flagged: "The agent's check flagged it",
 };
 export const reason = (code: string) => REASON[code] ?? code;

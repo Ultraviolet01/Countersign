@@ -22,6 +22,7 @@ export type Reason =
   | "new_payee"
   | "name_mismatch"
   | "long_overdue"
+  | "foreign_currency"
   | "over_per_payment_cap"
   | "over_daily_cap"
   | "too_many_payments"
@@ -50,6 +51,8 @@ export interface PolicyInput {
   paymentsLast24h: number;
   recentAmountsToPayee: number[]; // last successful payments to this payee, newest first
   balance: number; // kobo available to pay out
+  currency?: string; // the company's currency; naira if absent
+  billCurrency?: string; // the bill's currency; the company's if absent
 }
 
 export interface Decision {
@@ -65,13 +68,13 @@ export const UNUSUAL_AMOUNT_RATIO = 1.25;
 /** A period more than this far past its due date is paid only with the owner's countersignature. */
 export const CATCH_UP_MS = 30 * 24 * 3600 * 1000;
 
-const naira = (kobo: number) =>
-  "₦" + (kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 });
+import { money } from "./currency.ts";
 
 const refuse = (reason: Reason, message: string): Decision => ({ outcome: "refuse", reason, message });
 const owner = (reason: Reason, message: string): Decision => ({ outcome: "needs_owner", reason, message });
 
 export function decide(i: PolicyInput): Decision {
+  const naira = (k: number) => money(k, i.currency);
   const { bill, payee } = i;
   if (i.paused) return refuse("paused", "The owner has paused all payments.");
   if (!bill || !payee) return refuse("no_such_bill", "The owner never listed this bill.");
@@ -92,6 +95,12 @@ export function decide(i: PolicyInput): Decision {
   if (payee.status !== "allowed") return owner("new_payee", "The owner has not approved this payee yet.");
   if (i.now.getTime() - due.getTime() > CATCH_UP_MS) {
     return owner("long_overdue", `Due on ${due.toISOString().slice(0, 10)}, over 30 days ago. An old bill is paid only with the owner's say-so.`);
+  }
+  const foreignCur = i.billCurrency && i.billCurrency !== (i.currency ?? "NGN") ? i.billCurrency : null;
+  if (foreignCur) {
+    // The limits are in the company's currency and there is no exchange rate to trust, so the owner decides.
+    if (i.balance < bill.amount) return owner("insufficient_balance", `Balance ${money(i.balance, foreignCur)} is short of ${money(bill.amount, foreignCur)}.`);
+    return owner("foreign_currency", `Paid in ${foreignCur}, not ${i.currency ?? "NGN"}. Your limits are in ${i.currency ?? "NGN"}, so this one is yours to countersign.`);
   }
   if (bill.amount > i.limits.perPaymentCap) {
     return owner("over_per_payment_cap", `${naira(bill.amount)} is over the ${naira(i.limits.perPaymentCap)} per-payment limit.`);
@@ -121,7 +130,7 @@ export function decide(i: PolicyInput): Decision {
   return { outcome: "pay", reason: "within_limits", message: "Inside every limit the owner set." };
 }
 
-export { naira };
+export { money };
 
 export interface Check {
   key: string;
@@ -136,6 +145,7 @@ export interface Check {
  * needs the owner. `decide` stops at the first problem; this lists them all.
  */
 export function checks(i: PolicyInput): Check[] {
+  const naira = (k: number) => money(k, i.currency);
   const out: Check[] = [];
   const add = (key: string, label: string, result: Check["result"], detail: string) => out.push({ key, label, result, detail });
   const { bill, payee } = i;
@@ -162,6 +172,13 @@ export function checks(i: PolicyInput): Check[] {
     payee.nameCheck === "mismatch" ? "owner" : "pass",
     payee.nameCheck === "mismatch" ? "The bank has another name on this account" : nameOk ? (payee.nameCheck === "match" ? "Matches the payee" : "Different, accepted by you") : "The bank gave no name",
   );
+  const foreignCur = i.billCurrency && i.billCurrency !== (i.currency ?? "NGN") ? i.billCurrency : null;
+  if (foreignCur) {
+    add("currency", `Paid in your currency (${i.currency ?? "NGN"})`, "owner", `This bill is in ${foreignCur}. Limits are not compared across currencies, so it needs you.`);
+    const shortF = i.balance < bill.amount;
+    add("buffer", `Enough ${foreignCur} in the payout account`, shortF ? "owner" : "pass", shortF ? `Balance ${money(i.balance, foreignCur)} is not enough` : `Leaves ${money(i.balance - bill.amount, foreignCur)}`);
+    return out;
+  }
   const over = bill.amount > i.limits.perPaymentCap;
   add("per_payment", `Under the ${naira(i.limits.perPaymentCap)} per-payment limit`, over ? "owner" : "pass", over ? `${naira(bill.amount)} is over it` : `${naira(bill.amount)}`);
   const daily = i.spentLast24h + bill.amount > i.limits.dailyCap;

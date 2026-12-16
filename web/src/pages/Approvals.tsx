@@ -74,7 +74,7 @@ function ProposalCard({ p, on }: { p: Proposal; on: boolean }) {
       </div>
       <div className="between" style={{ marginTop: 10 }}>
         <span style={{ fontSize: 17 }}>Pay {p.payee_name}</span>
-        <span className="num">{naira(p.amount)}</span>
+        <span className="num">{naira(p.amount, { currency: p.currency })}</span>
       </div>
       <div className="muted" style={{ marginTop: 6, fontSize: 15 }}>
         {p.status === "open" ? p.memo || "Listed bill" : p.status === "approved" ? `Countersigned${p.decided_by?.startsWith("telegram") ? " on Telegram" : ""}, ${shortDate(p.decided_at!)}` : p.status === "rejected" ? p.decision_note || `Rejected, ${shortDate(p.decided_at!)}` : "Closed: paid or cancelled another way"}
@@ -92,7 +92,7 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
     try {
       if (what === "approve") {
         await api.approve(company.id, p.id);
-        toast(`Countersigned. ${naira(p.amount)} is on its way to ${p.payee_name}.`);
+        toast(`Countersigned. ${naira(p.amount, { currency: p.currency })} is on its way to ${p.payee_name}.`);
       } else {
         await api.reject(company.id, p.id, "", what === "block");
         toast(what === "block" ? `Rejected, and ${p.payee_name} is blocked.` : "Rejected. The agent won't propose this payment again unless you reopen it.");
@@ -108,10 +108,11 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
     p.name_check === "match" ? "Bank's name matches" : p.name_check === "mismatch" ? `Bank says: ${p.resolved_name ?? "unknown"}` : p.name_check === "acknowledged" ? `You accepted: ${p.resolved_name ?? ""}` : "Bank didn't return a name";
 
   const why: string[] = [p.note || reason(p.reason_code) + "."];
+  if (p.reason_code === "foreign_currency") why.push(`This bill is in ${p.currency}, and your limits are in ${company.currency}. Countersigning pays it from your ${p.currency} balance.`);
   if (p.reason_code === "over_per_payment_cap") why.push(`${naira(p.amount)} is over your ${naira(company.per_payment_cap)} per-payment limit.`);
   if (p.reason_code === "name_mismatch") why.push(`The invoice says ${p.payee_name}; the bank says the account belongs to ${p.resolved_name ?? "someone else"}. This is how fake "new bank details" invoices work.`);
   if (p.reason_code === "new_payee") why.push("The agent never pays an account you haven't approved. Countersigning this approves the payee too.");
-  if (balance !== null) why.push(`After paying, the payout account would hold ${naira(balance - p.amount)}${balance - p.amount < company.cash_buffer ? `, under the ${naira(company.cash_buffer)} cash buffer` : ""}.`);
+  if (balance !== null && p.currency === company.currency) why.push(`After paying, the payout account would hold ${naira(balance - p.amount)}${balance - p.amount < company.cash_buffer ? `, under the ${naira(company.cash_buffer)} cash buffer` : ""}.`);
   if (p.critical) why.push("Marked critical: salaries or rent.");
 
   return (
@@ -122,15 +123,15 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
       </div>
       <h2 style={{ fontSize: 30, fontWeight: 500, margin: "16px 0 4px" }}>Pay {p.payee_name}</h2>
       <div className="row" style={{ alignItems: "baseline" }}>
-        <span className="big">{amount(p.amount)}</span>
-        <span className="muted">NGN</span>
+        <span className="big">{amount(p.amount, p.currency)}</span>
+        <span className="muted">{p.currency}</span>
       </div>
 
       <div className="flow" style={{ marginTop: 22, gridTemplateColumns: "minmax(0,1fr) 150px minmax(0,1fr)", gap: 16 }}>
         <div className="end">
           <div className="muted" style={{ fontSize: 13 }}>Paystack</div>
           <div style={{ fontSize: 17, margin: "4px 0" }}>Payout account</div>
-          <div className="muted num" style={{ fontSize: 13 }}>{balance === null ? "Balance unavailable" : `${amount(balance)} → ${amount(balance - p.amount)}`}</div>
+          <div className="muted num" style={{ fontSize: 13 }}>{balance === null || p.currency !== company.currency ? "Paid from your " + p.currency + " balance" : `${amount(balance)} → ${amount(balance - p.amount)}`}</div>
         </div>
         <div className="arrow">
           <Icon name="arrow" size={40} stroke={1.4} />
@@ -171,7 +172,7 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
           <div className="row">
             <button className="btn danger" disabled={busy} onClick={() => act("reject")}>Reject</button>
             <button className="btn" disabled={busy} onClick={() => act("block")}>Reject and block payee</button>
-            <button className="btn primary" disabled={busy || checks.data?.checks.some((c) => c.result === "refuse")} onClick={() => act("approve")}>Countersign {naira(p.amount)}</button>
+            <button className="btn primary" disabled={busy || checks.data?.checks.some((c) => c.result === "refuse")} onClick={() => act("approve")}>Countersign {naira(p.amount, { currency: p.currency })}</button>
           </div>
         </div>
       ) : (

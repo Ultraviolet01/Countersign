@@ -13,7 +13,8 @@ export interface ReviewInput {
   payeeName: string;
   bankNameOnAccount: string | null;
   nameCheck: string;
-  amountNaira: number;
+  amountNaira: number; // major units of `currency`
+  currency?: string;
   dueDate: string;
   memo: string;
   source: string; // manual | invoice | import
@@ -47,7 +48,7 @@ export class ClaudeReviewer implements Reviewer {
       `Company: ${i.company}`,
       `Payee: ${i.payeeName}`,
       `Bank's name for the account: ${i.bankNameOnAccount ?? "(bank did not say)"} (name check: ${i.nameCheck})`,
-      `Amount: ₦${i.amountNaira.toLocaleString("en-NG")}`,
+      `Amount: ${i.currency ?? "NGN"} ${i.amountNaira.toLocaleString("en-NG")}`,
       `Due: ${i.dueDate}`,
       `Memo: ${JSON.stringify(i.memo)}`,
       `Bill came from: ${i.source}${i.critical ? " (marked critical: payroll or rent)" : ""}`,

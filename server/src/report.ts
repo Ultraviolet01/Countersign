@@ -8,7 +8,14 @@
  */
 import ExcelJS from "exceljs";
 import { bankName } from "./banks.ts";
-import { naira } from "./policy.ts";
+import { currencyInfo, money } from "./currency.ts";
+
+/** The company currency for the report being built; building is synchronous, so a module variable is safe. */
+let CUR = "NGN";
+const naira = (k: number) => money(k, CUR);
+const SYM = () => currencyInfo(CUR).symbol;
+export const setReportCurrency = (c: string) => { CUR = c; };
+export const reportSymbol = (c: string) => currencyInfo(c).symbol;
 import type { Bill, Company, DueItem, Forecast, Payee, Payment } from "./service.ts";
 import { maskAccount } from "./service.ts";
 
@@ -94,6 +101,7 @@ const REASON_TEXT: Record<string, string> = {
   unusual_amount: "Unusual amount for this payee",
   insufficient_balance: "Not enough money",
   below_cash_buffer: "Would go under the cash buffer",
+  foreign_currency: "In another currency than your limits",
   agent_flagged: "The agent's check flagged it",
 };
 export const reasonText = (code: string) => REASON_TEXT[code] ?? code;
@@ -101,7 +109,7 @@ export const reasonText = (code: string) => REASON_TEXT[code] ?? code;
 const LIMIT_NAMES: Record<string, string> = { per_payment_cap: "Per-payment limit", daily_cap: "24-hour limit", cash_buffer: "Cash buffer", name: "Company name" };
 const fmtLimit = (k: string, v: unknown) => (k === "name" ? String(v) : naira(Number(v)));
 
-type Row = { type: string; what: string; amount: number | null; outcome: string; rule: string; explanation: string; ref: string };
+type Row = { currency?: string; type: string; what: string; amount: number | null; outcome: string; rule: string; explanation: string; ref: string };
 
 /** One audit entry in words, or null for bookkeeping entries the owner need not see. */
 export function describe(e: AuditEntry, look: { bill: (id: unknown) => string; payee: (id: unknown) => string }): Row | null {
@@ -110,9 +118,9 @@ export function describe(e: AuditEntry, look: { bill: (id: unknown) => string; p
   const ref = String(d.paymentId ?? d.proposalId ?? d.billId ?? d.payeeId ?? d.tokenId ?? "");
   switch (e.action) {
     case "agent_paid":
-      return { type: "Paid by the agent", what: `${look.bill(d.billId)}${period}`, amount: -N(d.amount), outcome: "Sent", rule: reasonText("within_limits"), explanation: d.note ?? "", ref };
+      return { currency: d.currency, type: "Paid by the agent", what: `${look.bill(d.billId)}${period}`, amount: -N(d.amount), outcome: "Sent", rule: reasonText("within_limits"), explanation: d.note ?? "", ref };
     case "countersigned":
-      return { type: "Countersigned", what: `${look.bill(d.billId)}${period}`, amount: -N(d.amount), outcome: "Sent", rule: "Your countersignature", explanation: d.note ?? "", ref };
+      return { currency: d.currency, type: "Countersigned", what: `${look.bill(d.billId)}${period}`, amount: -N(d.amount), outcome: "Sent", rule: "Your countersignature", explanation: d.note ?? "", ref };
     case "proposed":
       return { type: "Sent to you", what: `${look.bill(d.billId)}${period}`, amount: null, outcome: "Waiting for you", rule: reasonText(d.reason), explanation: d.note ?? "", ref };
     case "agent_pay_refused":
@@ -196,6 +204,7 @@ export function lookups(payees: Payee[], bills: (Bill & { payee_name: string })[
 }
 
 export function buildReport(r: ReportData): Sheet[] {
+  CUR = r.company.currency;
   const { company: co } = r;
   const from = r.range.from?.getTime() ?? -Infinity;
   const to = r.range.to?.getTime() ?? Infinity;
@@ -335,16 +344,16 @@ export function buildReport(r: ReportData): Sheet[] {
     ["Payouts", r.provider === "demo" ? "Demo bank (made-up accounts, no real money)" : r.provider],
     ["", ""],
     ["Balances (now)", ""],
-    ["Cash in the payout account (₦)", r.balance === null ? "Could not be read" : N(r.balance)],
-    ["Cash buffer (₦)", N(buffer)],
-    ["Above the buffer (₦)", r.balance === null ? "—" : N(Math.max(0, r.balance - buffer))],
+    [`Cash in the payout account (${SYM()})`, r.balance === null ? "Could not be read" : N(r.balance)],
+    [`Cash buffer (${SYM()})`, N(buffer)],
+    [`Above the buffer (${SYM()})`, r.balance === null ? "—" : N(Math.max(0, r.balance - buffer))],
     ["", ""],
     ["Activity in the period", ""],
     ["Bills paid by the agent alone", out("agent").length],
-    ["Paid by the agent (₦)", sum(out("agent"))],
+    [`Paid by the agent (${SYM()})`, sum(out("agent"))],
     ["Bills you countersigned and paid", out("owner").length],
-    ["Countersigned and paid (₦)", sum(out("owner"))],
-    ["Total paid out (₦)", sum([...out("agent"), ...out("owner")])],
+    [`Countersigned and paid (${SYM()})`, sum(out("owner"))],
+    [`Total paid out (${SYM()})`, sum([...out("agent"), ...out("owner")])],
     ["Sent to you to countersign", count("Sent to you")],
     ["Rejected by you", count("Rejected")],
     ["Refused by the rules", count("Refused")],
@@ -353,10 +362,10 @@ export function buildReport(r: ReportData): Sheet[] {
     ["", ""],
     ["Rules (now)", ""],
     ["Payments", co.paused ? "Paused" : "Running"],
-    ["Per-payment limit (₦)", N(co.per_payment_cap)],
-    ["24-hour limit (₦)", N(co.daily_cap)],
-    ["Agent spent, last 24 hours (₦)", N(r.spentLast24h)],
-    ["Cash buffer (₦)", N(buffer)],
+    [`Per-payment limit (${SYM()})`, N(co.per_payment_cap)],
+    [`24-hour limit (${SYM()})`, N(co.daily_cap)],
+    [`Agent spent, last 24 hours (${SYM()})`, N(r.spentLast24h)],
+    [`Cash buffer (${SYM()})`, N(buffer)],
     ["Approved payees", r.payees.filter((p) => p.status === "allowed").length],
     ["Payees not approved yet", r.payees.filter((p) => p.status === "unknown").length],
     ["Blocked payees", r.payees.filter((p) => p.status === "blocked").length],
@@ -366,9 +375,9 @@ export function buildReport(r: ReportData): Sheet[] {
     ["Telegram", co.telegram_chat_id ? "Linked (countersign, reject, block, pause)" : "Not linked"],
     ["", ""],
     ["Next 14 days", ""],
-    ["Bills due, including overdue (₦)", N(next14)],
+    [`Bills due, including overdue (${SYM()})`, N(next14)],
     ["Waiting for your countersignature now", openNow],
-    ["Balance after them (₦)", r.forecast ? N(r.forecast.days.at(-1)?.balanceAfter ?? r.forecast.balance) : "—"],
+    [`Balance after them (${SYM()})`, r.forecast ? N(r.forecast.days.at(-1)?.balanceAfter ?? r.forecast.balance) : "—"],
     ["First day under the cash buffer", r.forecast?.shortfall ? r.forecast.shortfall.date : "None"],
   ];
   if (r.provider === "demo") summary.push(["", ""], ["Note", "Demo data: the demo bank's accounts and names are made up, and no real money moved."]);
@@ -379,7 +388,7 @@ export function buildReport(r: ReportData): Sheet[] {
       name: "Activity",
       columns: [
         { header: "#", width: 5 }, { header: "When (UTC)", width: 18, kind: "datetime" }, { header: "What happened", width: 46 }, { header: "Type", width: 18 },
-        { header: "Amount (₦)", width: 14, kind: "money" }, { header: "Outcome", width: 22 }, { header: "Decided by", width: 16 },
+        { header: `Amount (${SYM()})`, width: 14, kind: "money" }, { header: "Outcome", width: 22 }, { header: "Decided by", width: 16 },
         { header: "Rule checked", width: 30 }, { header: "Explanation", width: 60 }, { header: "Reference", width: 38 },
       ],
       rows: activity,
@@ -387,7 +396,7 @@ export function buildReport(r: ReportData): Sheet[] {
     {
       name: "Ledger",
       columns: [
-        { header: "When (UTC)", width: 18, kind: "datetime" }, { header: "Movement", width: 28 }, { header: "Amount (₦)", width: 14, kind: "money" },
+        { header: "When (UTC)", width: 18, kind: "datetime" }, { header: "Movement", width: 28 }, { header: `Amount (${SYM()})`, width: 14, kind: "money" },
         { header: "Payee", width: 26 }, { header: "Bank", width: 18 }, { header: "Account", width: 13 }, { header: "Bank's name on account", width: 26 },
         { header: "Bill", width: 30 }, { header: "Period", width: 11 }, { header: "By", width: 26 }, { header: "Status", width: 20 },
         { header: "Failure reason", width: 30 }, { header: "Last update (UTC)", width: 18, kind: "datetime" }, { header: "Bank reference", width: 38 },
@@ -397,7 +406,7 @@ export function buildReport(r: ReportData): Sheet[] {
     {
       name: "Upcoming",
       columns: [
-        { header: "Due", width: 12, kind: "date" }, { header: "Bill", width: 30 }, { header: "Payee", width: 26 }, { header: "Amount (₦)", width: 14, kind: "money" },
+        { header: "Due", width: 12, kind: "date" }, { header: "Bill", width: 30 }, { header: "Payee", width: 26 }, { header: `Amount (${SYM()})`, width: 14, kind: "money" },
         { header: "Repeats", width: 16 }, { header: "Critical", width: 8 }, { header: "Status", width: 32 }, { header: "Rule checked", width: 30 },
         { header: "Explanation", width: 60 }, { header: "Reference (paid once)", width: 30 },
       ],
@@ -406,7 +415,7 @@ export function buildReport(r: ReportData): Sheet[] {
     {
       name: "Forecast",
       columns: [
-        { header: "Day", width: 12, kind: "date" }, { header: "Out (₦)", width: 14, kind: "money" }, { header: "Balance after (₦)", width: 16, kind: "money" },
+        { header: "Day", width: 12, kind: "date" }, { header: `Out (${SYM()})`, width: 14, kind: "money" }, { header: `Balance after (${SYM()})`, width: 16, kind: "money" },
         { header: "Against the buffer", width: 22 }, { header: "Bills", width: 80 },
       ],
       rows: forecast,
@@ -416,7 +425,7 @@ export function buildReport(r: ReportData): Sheet[] {
       columns: [
         { header: "Payee", width: 26 }, { header: "Bank", width: 18 }, { header: "Bank code", width: 10 }, { header: "Account", width: 13 },
         { header: "Bank's name on account", width: 26 }, { header: "Name check", width: 24 }, { header: "Status", width: 16 },
-        { header: "Payments", width: 9 }, { header: "Paid in total (₦)", width: 16, kind: "money" }, { header: "Last paid (UTC)", width: 18, kind: "datetime" },
+        { header: "Payments", width: 9 }, { header: `Paid in total (${SYM()})`, width: 16, kind: "money" }, { header: "Last paid (UTC)", width: 18, kind: "datetime" },
         { header: "Added (UTC)", width: 18, kind: "datetime" },
       ],
       rows: payees,
@@ -424,7 +433,7 @@ export function buildReport(r: ReportData): Sheet[] {
     {
       name: "Bills",
       columns: [
-        { header: "Bill", width: 30 }, { header: "Payee", width: 26 }, { header: "Amount (₦)", width: 14, kind: "money" }, { header: "First due", width: 12, kind: "date" },
+        { header: "Bill", width: 30 }, { header: "Payee", width: 26 }, { header: `Amount (${SYM()})`, width: 14, kind: "money" }, { header: "First due", width: 12, kind: "date" },
         { header: "Repeats", width: 18 }, { header: "Critical", width: 8 }, { header: "Status", width: 11 }, { header: "Source", width: 10 },
         { header: "Listed (UTC)", width: 18, kind: "datetime" }, { header: "Bill ID", width: 38 },
       ],
@@ -438,8 +447,8 @@ export function buildReport(r: ReportData): Sheet[] {
     {
       name: "Accounts",
       columns: [
-        { header: "Account", width: 40 }, { header: "Balance (₦)", width: 16, kind: "money" }, { header: "Cash buffer (₦)", width: 16, kind: "money" },
-        { header: "Above buffer (₦)", width: 16, kind: "money" }, { header: "Note", width: 90 },
+        { header: "Account", width: 40 }, { header: `Balance (${SYM()})`, width: 16, kind: "money" }, { header: `Cash buffer (${SYM()})`, width: 16, kind: "money" },
+        { header: `Above buffer (${SYM()})`, width: 16, kind: "money" }, { header: "Note", width: 90 },
       ],
       rows: accounts,
     },
@@ -450,9 +459,9 @@ export function buildReport(r: ReportData): Sheet[] {
 export const looksLikeFormula = (v: unknown) => typeof v === "string" && /^[=+\-@\t\r]/.test(v);
 
 const GREEN = "FF14532D";
-const MONEY = '"₦"#,##0.00;[Red]-"₦"#,##0.00';
+const moneyFmt = (sym: string) => `"${sym}"#,##0.00;[Red]-"${sym}"#,##0.00`;
 
-export async function toXlsx(sheets: Sheet[], meta: { title: string; created: Date }): Promise<Buffer> {
+export async function toXlsx(sheets: Sheet[], meta: { title: string; created: Date; symbol?: string }): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Countersign";
   wb.title = meta.title;
@@ -482,7 +491,7 @@ export async function toXlsx(sheets: Sheet[], meta: { title: string; created: Da
     }
     s.columns.forEach((c, i) => {
       const col = ws.getColumn(i + 1);
-      if (c.kind === "money") col.numFmt = MONEY;
+      if (c.kind === "money") col.numFmt = moneyFmt(meta.symbol ?? "₦");
       if (c.kind === "date") col.numFmt = "yyyy-mm-dd";
       if (c.kind === "datetime") col.numFmt = "yyyy-mm-dd hh:mm";
     });
@@ -496,7 +505,7 @@ export async function toXlsx(sheets: Sheet[], meta: { title: string; created: Da
           row.font = { bold: true, color: { argb: "FFFFFFFF" } };
           for (const col of ["A", "B"]) ws.getCell(`${col}${k + 1}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: GREEN } };
         }
-        if (typeof r[1] === "number" && label.includes("(₦)")) ws.getCell(`B${k + 1}`).numFmt = MONEY;
+        if (typeof r[1] === "number" && label.includes(`(${meta.symbol ?? "₦"})`)) ws.getCell(`B${k + 1}`).numFmt = moneyFmt(meta.symbol ?? "₦");
         if (label === "Note") {
           ws.getCell(`B${k + 1}`).alignment = { wrapText: true, horizontal: "left", vertical: "top" };
           ws.getRow(k + 1).height = 30;

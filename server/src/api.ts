@@ -4,9 +4,10 @@ import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { z, ZodError } from "zod";
 import type { OwnerVerifier } from "./auth.ts";
-import { NIGERIAN_BANKS } from "./banks.ts";
+import { banksFor } from "./banks.ts";
+import { CURRENCIES, currencyCodes } from "./currency.ts";
 import { billsFromTable, parseCsv, tableFromXlsx } from "./bill-import.ts";
-import { buildReport, describe, lookups, toXlsx, who } from "./report.ts";
+import { buildReport, describe, lookups, reportSymbol, setReportCurrency, toXlsx, who } from "./report.ts";
 import { AppError, badRequest } from "./errors.ts";
 import type { InvoiceReader } from "./invoices.ts";
 import { Countersign, HOSTED_LABEL, MAX_IMPORT_ROWS, type Company, type Payee, maskAccount } from "./service.ts";
@@ -135,7 +136,9 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
   });
 
   /** Banks for the payee form. Public: it is the same list for everyone. */
-  app.get("/v1/banks", (c) => c.json({ banks: NIGERIAN_BANKS.map(({ code, name }) => ({ code, name })) }));
+  app.get("/v1/banks", (c) => c.json({ banks: banksFor(z.enum(currencyCodes).catch("NGN").parse(c.req.query("currency"))).map(({ code, name }) => ({ code, name })) }));
+  /** The currencies a company can run in. */
+  app.get("/v1/currencies", (c) => c.json({ currencies: CURRENCIES }));
 
   // ============================================================ webhooks
 
@@ -161,9 +164,10 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
   agent.get("/me", async (c) => {
     const co = c.get("company");
     return c.json({
-      company: { id: co.id, name: co.name, paused: co.paused },
+      company: { id: co.id, name: co.name, paused: co.paused, currency: co.currency },
       limits: { per_payment_cap: co.per_payment_cap, daily_cap: co.daily_cap, cash_buffer: co.cash_buffer },
-      balance: await cs.balance(),
+      balance: await cs.balance(co.currency),
+      currency: co.currency,
     });
   });
 
@@ -211,8 +215,8 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
   owner.get("/companies", async (c) => c.json({ companies: await cs.companiesOf(me(c).userId) }));
 
   owner.post("/companies", async (c) => {
-    const b = z.object({ name: line(120).pipe(z.string().min(1)), limits }).parse(await c.req.json());
-    const co = await cs.createCompany(me(c).userId, me(c).email, b.name, toLimits(b.limits));
+    const b = z.object({ name: line(120).pipe(z.string().min(1)), limits, currency: z.enum(currencyCodes).default("NGN") }).parse(await c.req.json());
+    const co = await cs.createCompany(me(c).userId, me(c).email, b.name, toLimits(b.limits), b.currency);
     return c.json({ company: co }, 201);
   });
 
@@ -230,7 +234,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
   const actor = (c: Context<Env>) => c.get("actor");
 
   owner.get("/companies/:id", async (c) => {
-    const [balance, proposals] = await Promise.all([cs.balance().catch(() => null), cs.proposals(id(c), "open")]);
+    const [balance, proposals] = await Promise.all([cs.balance(c.get("company").currency).catch(() => null), cs.proposals(id(c), "open")]);
     return c.json({ company: c.get("company"), balance, open_proposals: proposals.length });
   });
 
@@ -260,9 +264,11 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
         account_number: z.string().trim().max(20),
         status: z.enum(["unknown", "allowed", "blocked"]).default("allowed"),
         acknowledge_name_mismatch: z.boolean().default(false),
+        currency: z.enum(currencyCodes).optional(),
       })
       .parse(await c.req.json());
     const r = await cs.addPayee(id(c), actor(c), {
+      currency: b.currency,
       displayName: b.display_name,
       bankCode: b.bank_code,
       accountNumber: b.account_number,
@@ -300,9 +306,11 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
         periods: z.number().int().positive().max(1200).nullable().default(null),
         memo: line(200).default(""),
         critical: z.boolean().default(false),
+        currency: z.enum(currencyCodes).optional(),
       })
       .parse(await c.req.json());
     const bill = await cs.addBill(id(c), actor(c), {
+      currency: b.currency,
       payeeId: b.payee_id, amount: b.amount, firstDue: b.first_due, intervalMonths: b.interval_months, periods: b.periods, memo: b.memo, critical: b.critical,
     });
     return c.json({ bill }, 201);
@@ -378,6 +386,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
     const range = reportRange(c.req.query("period") ?? "30d", c.req.query("from"), c.req.query("to"), cs.now());
     const [payees, bills, entries] = await Promise.all([cs.payees(id(c)), cs.bills(id(c)), cs.auditLog(id(c), 5000)]);
     const look = lookups(payees, bills);
+    setReportCurrency(c.get("company").currency);
     const from = range.from?.getTime() ?? -Infinity;
     const to = range.to?.getTime() ?? Infinity;
     const items = [];
@@ -387,7 +396,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
       if (!d) continue;
       const detail = (e.detail ?? {}) as Record<string, unknown>;
       items.push({
-        id: e.id, at: e.at, action: e.action, type: d.type, what: d.what, amount: d.amount, outcome: d.outcome,
+        id: e.id, at: e.at, action: e.action, type: d.type, what: d.what, amount: d.amount, currency: d.currency ?? c.get("company").currency, outcome: d.outcome,
         decided_by: who(e.actor), rule: d.rule, explanation: d.explanation, reference: d.ref,
         proposal_id: (detail.proposalId as string | undefined) ?? null,
       });
@@ -424,7 +433,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
   owner.get("/companies/:id/reports/treasury.xlsx", async (c) => {
     const range = reportRange(c.req.query("period"), c.req.query("from"), c.req.query("to"), cs.now());
     const data = await cs.reportData(id(c), range);
-    const xlsx = await toXlsx(buildReport(data), { title: `Countersign treasury report: ${data.company.name}`, created: data.generatedAt });
+    const xlsx = await toXlsx(buildReport(data), { title: `Countersign treasury report: ${data.company.name}`, created: data.generatedAt, symbol: reportSymbol(data.company.currency) });
     const slug = data.company.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "company";
     const span = range.from || range.to ? `${range.from ? day(range.from) : "start"}-to-${range.to ? day(range.to) : "present"}` : "all-time";
     return c.body(new Uint8Array(xlsx), 200, {
@@ -466,7 +475,7 @@ export function createApi({ cs, verifyOwner, invoices, webOrigin, nowMs = Date.n
     const file = form.get("file");
     if (!(file instanceof File)) throw new AppError(400, "bad_request", "Send the invoice as multipart field 'file'.");
     if (file.size > 8 * 1024 * 1024) throw new AppError(413, "too_large", "Invoices up to 8 MB.");
-    const draft = await invoices.read(new Uint8Array(await file.arrayBuffer()), file.type);
+    const draft = await invoices.read(new Uint8Array(await file.arrayBuffer()), file.type, c.get("company").currency);
     return c.json({ draft });
   });
 
@@ -487,6 +496,7 @@ export const publicDueItem = (i: Awaited<ReturnType<Countersign["due"]>>[number]
   period: i.period,
   due_at: i.dueAt,
   amount: i.bill.amount,
+  currency: i.bill.currency,
   memo: i.bill.memo,
   critical: i.bill.critical,
   source: i.bill.source,

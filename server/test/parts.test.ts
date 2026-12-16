@@ -28,7 +28,7 @@ test("an invoice reading becomes a draft bill, with what still needs a human", (
     vendor_name: " Northwind Hosting ",
     invoice_number: "NW-1042",
     description: "Web hosting, December 2026",
-    amount_naira: 45000.5,
+    amount: 45000.5,
     currency: "NGN",
     due_date: "2026-12-15",
     bank_name: "GTBank",
@@ -45,12 +45,22 @@ test("an invoice reading becomes a draft bill, with what still needs a human", (
   assert.deepEqual(d.needs_review, []);
 
   const bad = toDraft({
-    vendor_name: "Acme", invoice_number: null, description: "Consulting", amount_naira: 300, currency: "USD", due_date: "next week",
+    vendor_name: "Acme", invoice_number: null, description: "Consulting", amount: 300, currency: "JPY", due_date: "next week",
     bank_name: "Bank of Narnia", account_number: "12345", account_name: null, recurring: "unclear", warning_signs: ["Says bank details changed"],
   });
   assert.equal(bad.amount, null);
-  assert.deepEqual(bad.needs_review, ["amount (invoice is in USD, not naira)", "account_number", "bank", "due_date", "schedule"]);
+  assert.deepEqual(bad.needs_review, ["amount (invoice is in JPY, which Countersign does not support yet)", "account_number", "bank", "due_date", "schedule"]);
   assert.deepEqual(bad.warning_signs, ["Says bank details changed"]);
+
+  // A dollar invoice is read in dollars, against a dollar bank list.
+  const usd = toDraft({
+    vendor_name: "Northwind Hosting LLC", invoice_number: null, description: "Hosting", amount: 450.5, currency: "$", due_date: "2026-12-20",
+    bank_name: "Chase", account_number: "8800789012", account_name: null, recurring: "monthly", warning_signs: [],
+  }, "NGN");
+  assert.equal(usd.currency, "USD");
+  assert.equal(usd.amount, 45050);
+  assert.equal(usd.bank_code, "CHS");
+  assert.deepEqual(usd.needs_review, []);
 });
 
 test("Paystack: requests, statuses and refusals", async () => {
@@ -72,10 +82,10 @@ test("Paystack: requests, statuses and refusals", async () => {
   const payee = { displayName: "Northwind", bankCode: "058", accountNumber: "0123456789", resolvedName: "NORTHWIND HOSTING LIMITED", recipientRef: null };
   assert.equal(await ps.prepareRecipient(payee), "RCP_1");
   assert.equal(await ps.getBalance(), 123400);
-  const t = await ps.transfer({ reference: "cs_abc", amount: 4_500_000, payee: { ...payee, recipientRef: "RCP_1" }, narration: "Hosting" });
+  const t = await ps.transfer({ reference: "cs_abc", amount: 4_500_000, currency: "NGN", payee: { ...payee, recipientRef: "RCP_1" }, narration: "Hosting" });
   assert.equal(t.status, "pending");
   assert.deepEqual(seen.at(-1)!.body, { source: "balance", amount: 4_500_000, recipient: "RCP_1", reference: "cs_abc", reason: "Hosting", currency: "NGN" });
-  await assert.rejects(ps.transfer({ reference: "cs_big", amount: 2e9, payee: { ...payee, recipientRef: "RCP_1" }, narration: "x" }), TransferRejected);
+  await assert.rejects(ps.transfer({ reference: "cs_big", amount: 2e9, currency: "NGN", payee: { ...payee, recipientRef: "RCP_1" }, narration: "x" }), TransferRejected);
   assert.equal((await ps.checkTransfer("cs_abc"))!.status, "success");
 
   const body = JSON.stringify({ event: "transfer.reversed", data: { reference: "cs_abc" } });
@@ -101,7 +111,7 @@ test("Flutterwave: naira not kobo, the test reference suffix, and the webhook ha
   const fw = new FlutterwaveProvider("FLWSECK_TEST-x", "hash123", "_PMCKDU_1", "https://api.flutterwave.com/v3", fake);
   assert.equal(await fw.getBalance(), 150025);
   assert.equal(await fw.resolveAccount("044", "0690000031"), "IBRAHIM MUSA");
-  const r = await fw.transfer({ reference: "cs_abc", amount: 4_500_050, payee: { displayName: "x", bankCode: "044", accountNumber: "0690000031", resolvedName: null, recipientRef: null }, narration: "Salary" });
+  const r = await fw.transfer({ reference: "cs_abc", amount: 4_500_050, currency: "NGN", payee: { displayName: "x", bankCode: "044", accountNumber: "0690000031", resolvedName: null, recipientRef: null }, narration: "Salary" });
   assert.equal(r.status, "pending");
   assert.equal(seen.at(-1).body.amount, 45000.5);
   assert.equal(seen.at(-1).body.reference, "cs_abc_PMCKDU_1");
@@ -115,10 +125,10 @@ test("Flutterwave: naira not kobo, the test reference suffix, and the webhook ha
 test("the demo bank never pays the same reference twice", async () => {
   const bank = new DemoProvider(100_000, 0);
   const payee = { displayName: "x", bankCode: "058", accountNumber: "0123456789", resolvedName: null, recipientRef: null };
-  await bank.transfer({ reference: "r1", amount: 60_000, payee, narration: "" });
-  await bank.transfer({ reference: "r1", amount: 60_000, payee, narration: "" });
+  await bank.transfer({ reference: "r1", amount: 60_000, currency: "NGN", payee, narration: "" });
+  await bank.transfer({ reference: "r1", amount: 60_000, currency: "NGN", payee, narration: "" });
   assert.equal(await bank.getBalance(), 40_000);
-  await assert.rejects(bank.transfer({ reference: "r2", amount: 60_000, payee, narration: "" }), TransferRejected);
+  await assert.rejects(bank.transfer({ reference: "r2", amount: 60_000, currency: "NGN", payee, narration: "" }), TransferRejected);
 });
 
 test("Telegram: link, alert, countersign with a second tap, reject and block; strangers get nothing", async () => {

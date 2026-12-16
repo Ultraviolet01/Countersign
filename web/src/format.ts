@@ -1,24 +1,35 @@
-// Naira, dates and times, the way the screens show them.
+// Money in the company's currency, dates and times, the way the screens show them.
 
-/** ₦ with thousands separators; kobo shown only when there are any. */
-export function naira(kobo: number, opts: { sign?: boolean; symbol?: boolean } = {}): string {
-  const n = kobo / 100;
-  const s = Math.abs(n).toLocaleString("en-NG", { minimumFractionDigits: kobo % 100 ? 2 : 0, maximumFractionDigits: 2 });
+import { currencyInfo } from "./currency.ts";
+
+/** The company on screen sets this, so every amount shows in its currency unless a currency is given. */
+let base = "NGN";
+export const setBaseCurrency = (code: string | undefined) => { base = code || "NGN"; };
+export const baseCurrency = () => base;
+export const symbol = (cur: string = base) => currencyInfo(cur).symbol;
+
+/** Amount with the currency symbol and thousands separators; minor units shown only when there are any. */
+export function naira(minor: number, opts: { sign?: boolean; symbol?: boolean; currency?: string } = {}): string {
+  const c = currencyInfo(opts.currency ?? base);
+  const n = minor / 100;
+  const s = Math.abs(n).toLocaleString(c.locale, { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const sign = n < 0 ? "−" : opts.sign && n > 0 ? "+" : "";
-  return `${sign}${opts.symbol === false ? "" : "₦"}${s}`;
+  return `${sign}${opts.symbol === false ? "" : c.symbol}${s}`;
 }
+export const money = naira;
 
 /** Big figures: always two decimals, like a bank statement. */
-export function amount(kobo: number): string {
-  return (kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function amount(minor: number, cur: string = base): string {
+  return (minor / 100).toLocaleString(currencyInfo(cur).locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Short naira for chart axes: ₦2.4M, ₦850k. */
-export function compact(kobo: number): string {
-  const n = kobo / 100;
-  if (Math.abs(n) >= 1e6) return `₦${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
-  if (Math.abs(n) >= 1e3) return `₦${Math.round(n / 1e3)}k`;
-  return `₦${Math.round(n)}`;
+/** Short amounts for chart axes: ₦2.4M, ₦850k. */
+export function compact(minor: number, cur: string = base): string {
+  const n = minor / 100;
+  const sym = symbol(cur);
+  if (Math.abs(n) >= 1e6) return `${sym}${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
+  if (Math.abs(n) >= 1e3) return `${sym}${Math.round(n / 1e3)}k`;
+  return `${sym}${Math.round(n)}`;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -49,5 +60,5 @@ export const plural = (n: number, one: string, many = one + "s") => `${n} ${n ==
 
 export const REPEATS: Record<number, string> = { 0: "Once", 1: "Monthly", 3: "Quarterly", 6: "Every 6 months", 12: "Yearly" };
 
-/** kobo from a naira text field ("45,000.50" → 4500050). */
-export const toKobo = (text: string) => Math.round(Number(text.replace(/[₦,\s]/g, "")) * 100);
+/** Minor units from an amount text field ("45,000.50" → 4500050). */
+export const toKobo = (text: string) => Math.round(Number(text.replace(/[^0-9.\-]/g, "")) * 100);

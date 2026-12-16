@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Db, Sql } from "./db/index.ts";
 import { AppError, PolicyRefusal, badRequest, conflict, isUniqueViolation, notFound } from "./errors.ts";
 import { looksAlike, namesMatch } from "./names.ts";
-import { checks, decide, naira, type Decision, type Limits, type PolicyInput } from "./policy.ts";
+import { accountOk, accountRule, bankCodeOk, bankRule, DEFAULT_CURRENCY, money } from "./currency.ts";
+import { checks, decide, type Decision, type Limits, type PolicyInput } from "./policy.ts";
 import { TransferRejected, type Provider, type TransferStatus } from "./providers/types.ts";
 import type { ReportData } from "./report.ts";
 import { dueAt, periodsBetween, type Schedule } from "./schedule.ts";
@@ -25,6 +26,7 @@ export interface Company {
   per_payment_cap: number;
   daily_cap: number;
   cash_buffer: number;
+  currency: string;
   paused: boolean;
   telegram_chat_id: string | null;
   created_at: Date;
@@ -58,6 +60,7 @@ export interface Bill {
   critical: boolean;
   active: boolean;
   source: string;
+  currency: string;
   created_at: Date;
 }
 
@@ -128,17 +131,17 @@ export class Countersign {
 
   // ============================================================ companies
 
-  async createCompany(ownerUserId: string, ownerEmail: string | null, name: string, limits: Limits): Promise<Company> {
+  async createCompany(ownerUserId: string, ownerEmail: string | null, name: string, limits: Limits, currency: string = DEFAULT_CURRENCY): Promise<Company> {
     if (hasHidden(name)) throw badRequest("Remove hidden or control characters from the name");
     return this.db.tx(async (sql) => {
       const [n] = await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM companies WHERE owner_user_id = $1`, [ownerUserId]);
       if (n!.n >= MAX_COMPANIES_PER_OWNER) throw conflict("too_many_companies", `One account can have at most ${MAX_COMPANIES_PER_OWNER} companies.`);
       const [c] = await sql.query<Company>(
-        `INSERT INTO companies (name, owner_user_id, owner_email, per_payment_cap, daily_cap, cash_buffer)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [name, ownerUserId, ownerEmail, limits.perPaymentCap, limits.dailyCap, limits.cashBuffer],
+        `INSERT INTO companies (name, owner_user_id, owner_email, per_payment_cap, daily_cap, cash_buffer, currency)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [name, ownerUserId, ownerEmail, limits.perPaymentCap, limits.dailyCap, limits.cashBuffer, currency],
       );
-      await audit(sql, c!.id, `owner:${ownerUserId}`, "company_created", { name, limits });
+      await audit(sql, c!.id, `owner:${ownerUserId}`, "company_created", { name, limits, currency });
       return c!;
     });
   }
@@ -194,8 +197,8 @@ export class Countersign {
     });
   }
 
-  async balance(): Promise<number> {
-    return this.provider.getBalance();
+  async balance(currency: string = DEFAULT_CURRENCY): Promise<number> {
+    return this.provider.getBalance(currency);
   }
 
   // =============================================================== payees
@@ -208,7 +211,7 @@ export class Countersign {
   async addPayee(
     companyId: string,
     actor: Actor,
-    input: { displayName: string; bankCode: string; accountNumber: string; status?: PayeeStatus; acknowledgeNameMismatch?: boolean },
+    input: { displayName: string; bankCode: string; accountNumber: string; status?: PayeeStatus; acknowledgeNameMismatch?: boolean; currency?: string },
   ): Promise<{ payee: Payee; warnings: PayeeWarning[] }> {
     const displayName = input.displayName.trim();
     const bankCode = input.bankCode.trim();
@@ -216,8 +219,9 @@ export class Countersign {
     if (!displayName) throw badRequest("Payee name is required");
     if (displayName.length > 120) throw badRequest("Payee name is too long");
     if (hasHidden(displayName)) throw badRequest("Remove hidden or control characters from the payee name");
-    if (!/^\d{10}$/.test(accountNumber)) throw badRequest("Account number must be 10 digits (NUBAN)");
-    if (!/^\d{3,6}$/.test(bankCode)) throw badRequest("Bank code must be 3 to 6 digits");
+    const cur = input.currency ?? (await this.company(companyId)).currency;
+    if (!accountOk(cur, accountNumber)) throw badRequest(accountRule(cur));
+    if (!bankCodeOk(cur, bankCode)) throw badRequest(bankRule(cur));
 
     const resolved = await this.provider.resolveAccount(bankCode, accountNumber).catch(() => null);
     const warnings: PayeeWarning[] = [];
@@ -296,9 +300,9 @@ export class Countersign {
   async addBill(
     companyId: string,
     actor: Actor,
-    input: { payeeId: string; amount: number; firstDue: Date; intervalMonths?: number; periods?: number | null; memo?: string; critical?: boolean; source?: string },
+    input: { payeeId: string; amount: number; firstDue: Date; intervalMonths?: number; periods?: number | null; memo?: string; critical?: boolean; source?: string; currency?: string },
   ): Promise<Bill> {
-    if (!Number.isInteger(input.amount) || input.amount <= 0) throw badRequest("Amount must be a positive number of kobo");
+    if (!Number.isInteger(input.amount) || input.amount <= 0) throw badRequest("Amount must be a positive whole number of minor units (kobo, cents)");
     if (!isUuid(input.payeeId)) throw notFound("Payee");
     if (hasHidden(input.memo ?? "")) throw badRequest("Remove hidden or control characters from the memo");
     const due = input.firstDue.getTime();
@@ -310,13 +314,15 @@ export class Countersign {
       if (!payee) throw notFound("Payee");
       const [n] = await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM bills WHERE company_id = $1`, [companyId]);
       if (n!.n >= MAX_BILLS) throw conflict("too_many_bills", `A company can have at most ${MAX_BILLS} bills.`);
+      const [co] = await sql.query<Company>(`SELECT currency FROM companies WHERE id = $1`, [companyId]);
+      const currency = input.currency ?? co?.currency ?? DEFAULT_CURRENCY;
       const [b] = await sql.query<Bill>(
-        `INSERT INTO bills (company_id, payee_id, amount, first_due, interval_months, periods, memo, critical, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-        [companyId, payee.id, input.amount, input.firstDue, interval, periods, input.memo ?? "", input.critical ?? false, input.source ?? "manual"],
+        `INSERT INTO bills (company_id, payee_id, amount, first_due, interval_months, periods, memo, critical, source, currency)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+        [companyId, payee.id, input.amount, input.firstDue, interval, periods, input.memo ?? "", input.critical ?? false, input.source ?? "manual", currency],
       );
       await audit(sql, companyId, actor, "bill_added", {
-        billId: b!.id, payee: payee.display_name, amount: input.amount, firstDue: input.firstDue, intervalMonths: interval, periods, memo: input.memo ?? "",
+        billId: b!.id, payee: payee.display_name, amount: input.amount, currency, firstDue: input.firstDue, intervalMonths: interval, periods, memo: input.memo ?? "",
       });
       return b!;
     });
@@ -370,7 +376,7 @@ export class Countersign {
           [payee.id],
         )
       : [];
-    const balance = bill ? await this.provider.getBalance() : 0;
+    const balance = bill ? await this.provider.getBalance(bill.currency) : 0;
     return {
       bill: bill ?? null,
       payee: payee ?? null,
@@ -378,6 +384,8 @@ export class Countersign {
         now,
         paused: company.paused,
         limits: { perPaymentCap: company.per_payment_cap, dailyCap: company.daily_cap, cashBuffer: company.cash_buffer },
+        currency: company.currency,
+        billCurrency: bill?.currency,
         bill: bill ? { ...scheduleOf(bill), amount: bill.amount, active: bill.active } : null,
         period,
         payee: payee ? { status: payee.status, nameCheck: payee.name_check } : null,
@@ -446,7 +454,7 @@ export class Countersign {
       }
       const payment = await insertPayment(sql, { company, bill: bill!, payee: payee!, period, paidBy: "agent", proposalId: null, note, at: this.now() });
       await closeOpenProposal(sql, bill!.id, period, actor, "paid by the agent");
-      await audit(sql, companyId, actor, "agent_paid", { billId, period, paymentId: payment.id, amount: payment.amount, payee: payee!.display_name, note });
+      await audit(sql, companyId, actor, "agent_paid", { billId, period, paymentId: payment.id, amount: payment.amount, currency: bill!.currency, payee: payee!.display_name, note });
       return { payment, payee: payee!, decision };
     });
     if (!payment) throw new PolicyRefusal(decision);
@@ -509,14 +517,15 @@ export class Countersign {
         [bill!.id, p.period],
       );
       if ((paid?.n ?? 0) > 0) throw conflict("already_paid", "This bill period is already paid.");
-      const balance = await this.provider.getBalance();
-      if (balance < bill!.amount) throw conflict("insufficient_balance", `Balance ${naira(balance)} is short of ${naira(bill!.amount)}.`);
+      const cur = bill!.currency;
+      const balance = await this.provider.getBalance(cur);
+      if (balance < bill!.amount) throw conflict("insufficient_balance", `Balance ${money(balance, cur)} is short of ${money(bill!.amount, cur)}.`);
 
       await sql.query(`UPDATE proposals SET status = 'approved', decided_by = $2, decision_note = $3, decided_at = now() WHERE id = $1`, [p.id, actor, note]);
       // Approving a new payee's bill approves the payee too.
       if (payee!.status === "unknown") await sql.query(`UPDATE payees SET status = 'allowed' WHERE id = $1`, [payee!.id]);
       const payment = await insertPayment(sql, { company, bill: bill!, payee: payee!, period: p.period, paidBy: "owner", proposalId: p.id, note: note || p.note, at: this.now() });
-      await audit(sql, companyId, actor, "countersigned", { proposalId: p.id, billId: bill!.id, period: p.period, paymentId: payment.id, amount: payment.amount, note });
+      await audit(sql, companyId, actor, "countersigned", { proposalId: p.id, billId: bill!.id, period: p.period, paymentId: payment.id, amount: payment.amount, currency: bill!.currency, note });
       return { payment, payee: payee! };
     });
     return this.send(payment, payee, actor);
@@ -567,8 +576,8 @@ export class Countersign {
   }
 
   async proposals(companyId: string, status?: Proposal["status"]) {
-    return this.db.query<Proposal & { amount: number; payee_name: string; memo: string; critical: boolean; payee_id: string; bank_code: string; account_masked: string; resolved_name: string | null; name_check: NameCheck }>(
-      `SELECT pr.*, b.amount, b.memo, b.critical, p.id AS payee_id, p.display_name AS payee_name, p.resolved_name, p.name_check, p.bank_code,
+    return this.db.query<Proposal & { amount: number; currency: string; payee_name: string; memo: string; critical: boolean; payee_id: string; bank_code: string; account_masked: string; resolved_name: string | null; name_check: NameCheck }>(
+      `SELECT pr.*, b.amount, b.currency, b.memo, b.critical, p.id AS payee_id, p.display_name AS payee_name, p.resolved_name, p.name_check, p.bank_code,
               '******' || right(p.account_number, 4) AS account_masked
        FROM proposals pr JOIN bills b ON b.id = pr.bill_id JOIN payees p ON p.id = b.payee_id
        WHERE pr.company_id = $1 AND ($2::text IS NULL OR pr.status = $2) ORDER BY pr.created_at DESC`,
@@ -577,8 +586,8 @@ export class Countersign {
   }
 
   async payments(companyId: string, limit = 100) {
-    return this.db.query<Payment & { payee_name: string; memo: string }>(
-      `SELECT pm.*, p.display_name AS payee_name, b.memo FROM payments pm
+    return this.db.query<Payment & { payee_name: string; memo: string; currency: string }>(
+      `SELECT pm.*, p.display_name AS payee_name, b.memo, b.currency FROM payments pm
        JOIN payees p ON p.id = pm.payee_id JOIN bills b ON b.id = pm.bill_id
        WHERE pm.company_id = $1 ORDER BY pm.created_at DESC LIMIT $2`,
       [companyId, limit],
@@ -599,13 +608,15 @@ export class Countersign {
     try {
       let recipientRef = payee.recipient_ref;
       if (!recipientRef) {
-        recipientRef = await this.provider.prepareRecipient(toAccount(payee));
+        recipientRef = await this.provider.prepareRecipient({ ...toAccount(payee), currency: (await this.db.query<Bill>(`SELECT currency FROM bills WHERE id = $1`, [payment.bill_id]))[0]?.currency });
         if (recipientRef) await this.db.query(`UPDATE payees SET recipient_ref = $2 WHERE id = $1`, [payee.id, recipientRef]);
       }
       const bill = (await this.db.query<Bill>(`SELECT * FROM bills WHERE id = $1`, [payment.bill_id]))[0]!;
+      const currency = bill.currency;
       const res = await this.provider.transfer({
         reference: payment.reference,
         amount: payment.amount,
+        currency,
         payee: { ...toAccount(payee), recipientRef },
         narration: bill.memo || `Countersign payment`,
       });
@@ -740,8 +751,9 @@ export class Countersign {
    */
   async forecast(companyId: string, days = 14): Promise<Forecast> {
     const company = await this.company(companyId);
-    const items = (await this.due(companyId, days)).filter((it) => it.decision.outcome !== "refuse" || it.decision.reason === "not_due_yet");
-    const balance = await this.provider.getBalance();
+    // The forecast is in the company's currency; bills in other currencies are paid from their own balances and are left out.
+    const items = (await this.due(companyId, days)).filter((it) => it.bill.currency === company.currency && (it.decision.outcome !== "refuse" || it.decision.reason === "not_due_yet"));
+    const balance = await this.provider.getBalance(company.currency);
     const today = startOfUtcDay(this.now());
     const out: ForecastDay[] = [];
     let running = balance;
@@ -802,7 +814,7 @@ export class Countersign {
         [companyId, new Date(now.getTime() - DAY_MS)],
       ),
     ]);
-    const balance = await this.provider.getBalance().catch(() => null);
+    const balance = await this.provider.getBalance(company.currency).catch(() => null);
     const forecast = balance === null ? null : await this.forecast(companyId, 14).catch(() => null);
     return {
       company, generatedAt: now, range, provider: this.provider.name, balance, payees, bills, payments, audit, due, forecast, keys,
@@ -820,12 +832,13 @@ export class Countersign {
   async importBills(companyId: string, actor: Actor, rows: BillImportRow[]) {
     if (rows.length === 0) throw badRequest("No bills to import");
     if (rows.length > MAX_IMPORT_ROWS) throw badRequest(`At most ${MAX_IMPORT_ROWS} bills at once`);
+    const cur = (await this.company(companyId)).currency;
     const problems: string[] = [];
     rows.forEach((r, i) => {
       const n = i + 1;
       if (!r.payeeName.trim()) problems.push(`Row ${n}: payee name is missing`);
-      if (!/^\d{10}$/.test(r.accountNumber.trim())) problems.push(`Row ${n}: account number must be 10 digits`);
-      if (!/^\d{3,6}$/.test(r.bankCode.trim())) problems.push(`Row ${n}: bank code must be 3 to 6 digits`);
+      if (!accountOk(cur, r.accountNumber.trim())) problems.push(`Row ${n}: ${accountRule(cur).toLowerCase()}`);
+      if (!bankCodeOk(cur, r.bankCode.trim())) problems.push(`Row ${n}: ${bankRule(cur).toLowerCase()}`);
       if (!Number.isInteger(r.amount) || r.amount <= 0) problems.push(`Row ${n}: amount must be positive`);
       if (Number.isNaN(r.firstDue.getTime())) problems.push(`Row ${n}: due date is not a date`);
       if (![0, 1, 3, 6, 12].includes(r.intervalMonths)) problems.push(`Row ${n}: repeat must be 0, 1, 3, 6 or 12 months`);

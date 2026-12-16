@@ -5,6 +5,7 @@ import { useCompany } from "../App.tsx";
 import { startTelegramLink, TELEGRAM_BOT } from "../components/telegram.ts";
 import { Chip, Modal, errorText, toast, useLoad } from "../components/ui.tsx";
 import { naira, shortDate } from "../format.ts";
+import { currencyInfo } from "../currency.ts";
 
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -127,6 +128,9 @@ export default function Settings() {
           </Row>
           <Row title="Pays from" sub={health.data?.provider === "demo" ? "The demo bank: made-up accounts, nothing real moves." : `${health.data?.provider ?? "…"} (real transfers)`}>
             <span>{bal.data?.balance != null ? naira(bal.data.balance) : "—"}</span>
+          </Row>
+          <Row title="Currency" sub="Set when the company was made. Limits and the balance are in it; add another company for another country.">
+            <span>{currencyInfo(company.currency).name} ({company.currency})</span>
           </Row>
           <Row title="Created" sub={shortDate(company.created_at)} />
         </div>

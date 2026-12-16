@@ -1,4 +1,4 @@
--- Countersign schema. Money is always in kobo (BIGINT). Times are timestamptz.
+-- Countersign schema. Money is always in minor units (kobo, pesewas, cents) in BIGINT; companies.currency says which. Times are timestamptz.
 
 CREATE TABLE IF NOT EXISTS companies (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS companies (
   telegram_chat_id     text,
   created_at           timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'NGN';
 CREATE INDEX IF NOT EXISTS companies_owner ON companies (owner_user_id);
 
 CREATE TABLE IF NOT EXISTS payees (
@@ -133,3 +134,4 @@ CREATE TABLE IF NOT EXISTS alerts_sent (
   sent_at              timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (company_id, key)
 );
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS currency text NOT NULL DEFAULT 'NGN';

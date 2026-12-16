@@ -2,7 +2,7 @@
 
 **Your agent pays the small bills. You countersign the rest.**
 
-Small businesses in Nigeria pay rent, salaries, hosting and suppliers by hand, and a fake "we've changed our bank details" invoice can empty an account in one transfer. Countersign is an AI agent that pays a company's bills, but only the bills the owner listed, to the payee on file, inside the owner's limits. Anything else comes to the owner on Telegram to countersign with a tap.
+Small businesses across Africa and beyond pay rent, salaries, hosting and suppliers by hand, and a fake "we've changed our bank details" invoice can empty an account in one transfer. Countersign is an AI agent that pays a company's bills, but only the bills the owner listed, to the payee on file, inside the owner's limits. Anything else comes to the owner on Telegram to countersign with a tap.
 
 The rules run on the server, inside the same database transaction that records each payment. The agent only holds a key to a narrow API, never the bank keys. So even if the AI is tricked by an invoice, or its key is stolen, it can't pay anything the rules wouldn't allow.
 
@@ -14,6 +14,7 @@ Built for **Zura Hack: Beta Edition** (7 to 20 Dec 2026), Fintech and payments t
 
 ## What it does
 
+- **Any currency, any country.** Each company picks its currency when it is made: naira, cedi, Kenyan shilling, rand, dollar, pound or euro, with its own bank list and limits, so one account can run companies in Lagos, Accra and Nairobi. A company can also pay a bill in another currency (a naira company paying a US hosting bill in dollars): the limits are never compared across currencies, so it always goes to the owner to countersign, and is paid from the balance in its own currency.
 - **Bills the owner lists.** One-off, monthly or yearly. Payroll and rent can be marked critical: they go first and are never held back.
 - **The owner's line.** A per-payment limit, a rolling 24-hour limit and a cash buffer the balance must never go below. The agent pays alone inside the line. Outside it, the agent proposes and the owner countersigns.
 - **Checks the name on the account.** When a payee is added, Countersign asks the bank whose name the account is in. An invoice from "Northwind Hosting" that asks you to pay an account the bank says belongs to "CHINEDU OKAFOR" is held, with both names shown side by side. A new payee that looks like one you already pay, at a different account, is flagged too.
@@ -72,7 +73,7 @@ Requires Node.js 22.
 ```bash
 cd server
 npm install
-npm run verify                    # typecheck and 91 tests on an in-process Postgres, no services needed
+npm run verify                    # typecheck and 96 tests on an in-process Postgres, no services needed
 
 # Start the API with the demo bank and an in-memory database
 ALLOW_DEV_AUTH=1 npm run dev
@@ -202,7 +203,7 @@ The agent API is `/v1/agent/me`, `/v1/agent/due`, `/v1/agent/check`, `/v1/agent/
 
 Payout webhooks go to `POST /v1/webhooks/payouts`.
 
-Import columns (first sheet, header row, any order): `payee`, `bank` (code or name), `account_number`, `amount` (naira), `due` (YYYY-MM-DD), and optionally `repeat` (none, monthly, quarterly, half-yearly, yearly), `periods`, `memo`, `critical` (yes or no).
+Import columns (first sheet, header row, any order): `payee`, `bank` (code or name), `account_number`, `amount` (in the company's currency), `due` (YYYY-MM-DD), and optionally `repeat` (none, monthly, quarterly, half-yearly, yearly), `periods`, `memo`, `critical` (yes or no).
 
 Telegram commands: `/pending`, `/due`, `/forecast`, `/balance`, `/pause`, and `/link CODE` to connect a chat.
 
@@ -220,7 +221,7 @@ Telegram commands: `/pending`, `/due`, `/forecast`, `/balance`, `/pause`, and `/
 | Rule changes | Limits (old → new, with your reason), pauses, payees approved or blocked, bills listed or cancelled, agent keys, reopened periods |
 | Accounts | The payout account, the agent, Telegram and the owner, and what each can and cannot do |
 
-Amounts are real numbers formatted in naira, dates are real dates, and text from invoices can never run as a formula.
+Amounts are real numbers formatted in the company's currency, dates are real dates, and text from invoices can never run as a formula.
 
 ## Checked
 
@@ -235,6 +236,8 @@ Every protection, and where it's enforced: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Known limits
 
+- Naira is the rail tested against Paystack and Flutterwave. The demo bank handles every currency; live payouts in other currencies work only where your provider account is enabled for them, and the non-naira bank lists are short.
+- There are no exchange rates: a bill in another currency always needs the owner, and the forecast covers only the company's own currency.
 - One payout account per deployment: every company pays from the same provider balance. A real product would connect each company's own account.
 - Monthly bills repeat on the same day of the month, moved to the last day in shorter months.
 - The demo bank's balance lives in memory and resets when the server restarts.

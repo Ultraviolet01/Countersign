@@ -7,6 +7,7 @@ export interface Company {
   per_payment_cap: number;
   daily_cap: number;
   cash_buffer: number;
+  currency: string;
   paused: boolean;
   telegram_chat_id: string | null;
   created_at: string;
@@ -32,6 +33,7 @@ export interface Bill {
   payee_id: string;
   payee_name: string;
   amount: number;
+  currency: string;
   first_due: string;
   interval_months: number;
   periods: number | null;
@@ -53,6 +55,7 @@ export interface DueItem {
   period: number;
   due_at: string;
   amount: number;
+  currency: string;
   memo: string;
   critical: boolean;
   source: string;
@@ -73,6 +76,7 @@ export interface Proposal {
   created_at: string;
   decided_at: string | null;
   amount: number;
+  currency: string;
   memo: string;
   critical: boolean;
   payee_id: string;
@@ -88,6 +92,7 @@ export interface Payment {
   bill_id: string;
   period: number;
   amount: number;
+  currency: string;
   paid_by: "agent" | "owner";
   status: "pending" | "success" | "failed" | "reversed";
   payee_name: string;
@@ -123,7 +128,8 @@ export interface ActivityItem {
   action: string;
   type: string;
   what: string;
-  amount: number | null; // naira, negative when money left
+  amount: number | null; // major units of `currency`, negative when money left
+  currency: string;
   outcome: string;
   decided_by: string;
   rule: string;
@@ -155,7 +161,8 @@ export interface InvoiceDraft {
   vendor_name: string;
   invoice_number: string | null;
   memo: string;
-  amount: number | null; // kobo
+  amount: number | null; // minor units of `currency`
+  currency: string | null;
   due_date: string | null;
   bank_name: string | null;
   bank_code: string | null;
@@ -216,10 +223,10 @@ const co = (id: string) => `/v1/companies/${id}`;
 
 export const api = {
   health: () => call<{ ok: boolean; provider: string }>("GET", "/health"),
-  banks: () => call<{ banks: Bank[] }>("GET", "/v1/banks"),
+  banks: (currency = "NGN") => call<{ banks: Bank[] }>("GET", `/v1/banks?currency=${encodeURIComponent(currency)}`),
   companies: () => call<{ companies: Company[] }>("GET", "/v1/companies"),
-  createCompany: (name: string, limits: { per_payment_cap: number; daily_cap: number; cash_buffer: number }) =>
-    call<{ company: Company }>("POST", "/v1/companies", { name, limits }),
+  createCompany: (name: string, limits: { per_payment_cap: number; daily_cap: number; cash_buffer: number }, currency = "NGN") =>
+    call<{ company: Company }>("POST", "/v1/companies", { name, limits, currency }),
   company: (id: string) => call<{ company: Company; balance: number | null; open_proposals: number }>("GET", co(id)),
   updateCompany: (id: string, patch: { name?: string; limits?: Partial<{ per_payment_cap: number; daily_cap: number; cash_buffer: number }>; reason?: string }) =>
     call<{ company: Company }>("PATCH", co(id), patch),
@@ -227,13 +234,13 @@ export const api = {
   unpause: (id: string) => call<{ company: Company }>("POST", `${co(id)}/unpause`),
 
   payees: (id: string) => call<{ payees: Payee[] }>("GET", `${co(id)}/payees`),
-  addPayee: (id: string, p: { display_name: string; bank_code: string; account_number: string; status?: PayeeStatus; acknowledge_name_mismatch?: boolean }) =>
+  addPayee: (id: string, p: { display_name: string; bank_code: string; account_number: string; status?: PayeeStatus; acknowledge_name_mismatch?: boolean; currency?: string }) =>
     call<{ payee: Payee; warnings: PayeeWarning[] }>("POST", `${co(id)}/payees`, p),
   setPayee: (id: string, payeeId: string, status: PayeeStatus, acknowledgeNameMismatch = false) =>
     call<{ payee: Payee }>("PATCH", `${co(id)}/payees/${payeeId}`, { status, acknowledge_name_mismatch: acknowledgeNameMismatch }),
 
   bills: (id: string) => call<{ bills: Bill[] }>("GET", `${co(id)}/bills`),
-  addBill: (id: string, b: { payee_id: string; amount: number; first_due: string; interval_months: number; periods: number | null; memo: string; critical: boolean }) =>
+  addBill: (id: string, b: { payee_id: string; amount: number; first_due: string; interval_months: number; periods: number | null; memo: string; critical: boolean; currency?: string }) =>
     call<{ bill: Bill }>("POST", `${co(id)}/bills`, b),
   cancelBill: (id: string, billId: string) => call<{ bill: Bill }>("DELETE", `${co(id)}/bills/${billId}`),
   importBills: (id: string, file: File) => {

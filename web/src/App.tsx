@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { api, type AgentKey, type Company } from "./api.ts";
 import { demoMode, restore, signOut, whoAmI } from "./auth.ts";
 import { Icon, Toasts, errorText, toast } from "./components/ui.tsx";
-import { ago, naira } from "./format.ts";
+import { ago, naira, setBaseCurrency } from "./format.ts";
 import Activity from "./pages/Activity.tsx";
 import Approvals from "./pages/Approvals.tsx";
 import Bills from "./pages/Bills.tsx";
@@ -122,6 +122,7 @@ function Shell({ page, sub, onSignOut }: { page: string; sub?: string; onSignOut
     return <CreateCompanyPanel first={companies.length === 0} onCreated={created} onClose={companies.length ? () => setAdding(false) : undefined} onSignOut={onSignOut} />;
   if (!company) return <CompanyPicker companies={companies} onPick={setCompanyId} onAdd={() => setAdding(true)} onSignOut={onSignOut} />;
 
+  setBaseCurrency(company.currency);
   const ctx: Ctx = { company, companies, openCount, agentKey, version, refresh, setCompanyId };
   const current = PAGES.find((p) => p.key === page)?.key ?? "overview";
   return (
@@ -177,7 +178,7 @@ function CompanySwitch({ company, companies, onPick, onAdd }: { company: Company
           <span style={{ fontWeight: 500 }}>{company.name.replace(/ \(demo\)$/, "")}</span>
           <span className="tag">{demoMode ? "Demo" : "Live"}</span>
         </div>
-        <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>{naira(company.per_payment_cap)} per payment · {company.paused ? "paused" : "running"}</div>
+        <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>{naira(company.per_payment_cap, { currency: company.currency })} per payment · {company.paused ? "paused" : "running"}</div>
       </button>
       {open && (
         <div className="cs-menu" role="menu">

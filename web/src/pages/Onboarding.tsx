@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, type Company } from "../api.ts";
 import { demoMode, enterDemo, signInWithGoogle, takeSignInError, whoAmI } from "../auth.ts";
 import { Icon, LineMark, errorText, toast } from "../components/ui.tsx";
-import { naira, toKobo } from "../format.ts";
+import { naira, setBaseCurrency, symbol, toKobo } from "../format.ts";
+import { CURRENCIES } from "../currency.ts";
 import { TreasuryPreview } from "../components/Preview.tsx";
 
 /** A centred card over the treasury, blurred behind it: what opens once you're in. */
@@ -100,12 +101,24 @@ export function SignInPanel({ onIn }: { onIn: () => void }) {
 
 // ------------------------------------------------------- create company
 
+const STARTER_LIMITS: Record<string, [string, string, string]> = {
+  NGN: ["500,000", "1,000,000", "500,000"], GHS: ["5,000", "10,000", "5,000"], KES: ["50,000", "100,000", "50,000"], ZAR: ["10,000", "20,000", "10,000"],
+  USD: ["1,000", "2,000", "1,000"], GBP: ["1,000", "2,000", "1,000"], EUR: ["1,000", "2,000", "1,000"],
+};
+
 export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { first: boolean; onCreated: (c: Company) => void; onClose?: () => void; onSignOut: () => void }) {
   const me = whoAmI();
   const [name, setName] = useState("");
   const [cap, setCap] = useState("500,000");
   const [daily, setDaily] = useState("1,000,000");
   const [buffer, setBuffer] = useState("500,000");
+  const [currency, setCurrency] = useState("NGN");
+  const pickCurrency = (code: string) => {
+    setCurrency(code);
+    setBaseCurrency(code);
+    const [a, b, c] = STARTER_LIMITS[code] ?? STARTER_LIMITS.NGN!;
+    setCap(a); setDaily(b); setBuffer(c);
+  };
   const [hire, setHire] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -118,14 +131,14 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
   if (key) return <AgentKeyPanel token={key.token} expires={key.expires} onDone={() => onCreated(key.company)} />;
 
   const limits = { per_payment_cap: toKobo(cap), daily_cap: toKobo(daily), cash_buffer: toKobo(buffer) };
-  const bad = !name.trim() ? "Give the company a name" : Object.values(limits).some((v) => !Number.isFinite(v) || v <= 0) ? "Every limit must be an amount above ₦0" : limits.daily_cap < limits.per_payment_cap ? "The 24-hour limit can't be lower than the per-payment limit" : null;
+  const bad = !name.trim() ? "Give the company a name" : Object.values(limits).some((v) => !Number.isFinite(v) || v <= 0) ? `Every limit must be an amount above ${symbol(currency)}0` : limits.daily_cap < limits.per_payment_cap ? "The 24-hour limit can't be lower than the per-payment limit" : null;
   const payout = provider === "demo" ? "Demo bank: made-up accounts, no real money" : provider === "paystack" ? "Your Paystack balance" : provider === "flutterwave" ? "Your Flutterwave balance" : "The payout account this copy is set up with";
 
   const create = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const { company } = await api.createCompany(name.trim(), limits);
+      const { company } = await api.createCompany(name.trim(), limits, currency);
       if (hire) {
         try {
           const k = await api.hireAgent(company.id, "agent", 90, true);
@@ -161,14 +174,21 @@ export function CreateCompanyPanel({ first, onCreated, onClose, onSignOut }: { f
         <label htmlFor="ob-name">Company name</label>
         <input id="ob-name" className="input" autoFocus maxLength={120} placeholder="Kora Design Studio" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
+      <div className="field">
+        <label htmlFor="ob-cur">Currency</label>
+        <select id="ob-cur" className="input" value={currency} onChange={(e) => pickCurrency(e.target.value)}>
+          {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code}) · {c.country}</option>)}
+        </select>
+        <p className="muted" style={{ fontSize: 13, margin: "6px 0 0" }}>The currency of this company's limits and balance. Each company picks its own, so you can run one in Lagos and another in Accra or Nairobi. Bills in other currencies are paid only when you countersign them.</p>
+      </div>
       <div className="ob-line">
         <div className="row" style={{ marginBottom: 10 }}><LineMark size={28} /> <strong style={{ fontWeight: 500 }}>Your line</strong> <span className="muted" style={{ fontSize: 13 }}>You can change it any time in Rules</span></div>
         <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-          <div className="field"><label>Per payment, at most</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Per payment" /><span>NGN</span></div></div>
-          <div className="field"><label>Per 24 hours, at most</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={daily} onChange={(e) => setDaily(e.target.value)} aria-label="Per 24 hours" /><span>NGN</span></div></div>
-          <div className="field"><label>Always keep (cash buffer)</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={buffer} onChange={(e) => setBuffer(e.target.value)} aria-label="Cash buffer" /><span>NGN</span></div></div>
+          <div className="field"><label>Per payment, at most</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-label="Per payment" /><span>{currency}</span></div></div>
+          <div className="field"><label>Per 24 hours, at most</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={daily} onChange={(e) => setDaily(e.target.value)} aria-label="Per 24 hours" /><span>{currency}</span></div></div>
+          <div className="field"><label>Always keep (cash buffer)</label><div className="unit-input" style={{ width: "100%" }}><input inputMode="decimal" value={buffer} onChange={(e) => setBuffer(e.target.value)} aria-label="Cash buffer" /><span>{currency}</span></div></div>
         </div>
-        {!bad && <p className="muted" style={{ fontSize: 13, margin: "2px 0 0" }}>With these, a {naira(45_000_00)} hosting bill is paid alone; {naira(limits.per_payment_cap + 100_00)} or more waits for you.</p>}
+        {!bad && <p className="muted" style={{ fontSize: 13, margin: "2px 0 0" }}>With these, a {naira(limits.per_payment_cap / 10, { currency })} hosting bill is paid alone; {naira(limits.per_payment_cap + 100_00, { currency })} or more waits for you.</p>}
       </div>
       <label className="check" style={{ marginTop: 14 }}>
         <input type="checkbox" checked={hire} onChange={(e) => setHire(e.target.checked)} />
@@ -229,7 +249,7 @@ export function CompanyPicker({ companies, onPick, onAdd, onSignOut }: { compani
             <span className="badge">{(c.name.trim()[0] ?? "?").toUpperCase()}</span>
             <span style={{ flex: 1, textAlign: "left" }}>
               <span style={{ display: "block", fontSize: 16 }}>{c.name}</span>
-              <span className="muted" style={{ fontSize: 13 }}>{naira(c.per_payment_cap)} per payment · {c.paused ? "paused" : "running"}</span>
+              <span className="muted" style={{ fontSize: 13 }}>{naira(c.per_payment_cap, { currency: c.currency })} per payment · {c.paused ? "paused" : "running"}</span>
             </span>
             <Icon name="arrow" size={18} />
           </button>

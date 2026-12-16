@@ -3,7 +3,7 @@ import { api, type Company, type Payee, type Payment, type Proposal } from "../a
 import { go, useCompany } from "../App.tsx";
 import { AddPayeeModal } from "../components/forms.tsx";
 import { Chip, Loading, Modal, errorText, toast, useLoad } from "../components/ui.tsx";
-import { naira, plural, shortDate, toKobo } from "../format.ts";
+import { baseCurrency, naira, plural, shortDate, toKobo } from "../format.ts";
 
 export default function Rules() {
   const { company, version, agentKey, refresh } = useCompany();
@@ -109,7 +109,7 @@ function UnusualBanner({ p, history }: { p: Proposal; history: Payment[] }) {
           <span className="chip" style={{ background: "#fff", color: "#9a6a1c" }}>Unusual amount</span>
           <span style={{ color: "#9a6a1c", fontSize: 14 }}>Sent to you {shortDate(p.created_at)}</span>
         </div>
-        <div style={{ fontSize: 24, margin: "14px 0 10px" }}>{p.payee_name}: {naira(p.amount)}</div>
+        <div style={{ fontSize: 24, margin: "14px 0 10px" }}>{p.payee_name}: {naira(p.amount, { currency: p.currency })}</div>
         <div style={{ color: "#6d4c12" }}>More than 25% above this payee's usual amount, so the agent sent it to you instead of paying.</div>
       </div>
       <div className="card" style={{ padding: "16px 20px" }}>
@@ -149,7 +149,7 @@ function Limits({ company, onSaved }: { company: Company; onSaved: () => void })
   const input = (v: string, set: (s: string) => void, label: string) => (
     <div className="unit-input" style={{ width: 210 }}>
       <input className="input num" aria-label={label} value={v} onChange={(e) => set(e.target.value)} />
-      <span className="unit">NGN</span>
+      <span className="unit">{baseCurrency()}</span>
     </div>
   );
   return (

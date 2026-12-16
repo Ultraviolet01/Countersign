@@ -41,7 +41,7 @@ export default function Landing() {
         </h1>
         <div className="s-intro">
           <p>
-            Countersign is an AI agent that pays your company's bills in naira: rent, salaries, hosting, suppliers. Only bills you listed, only to the account on file, only inside your limits. Anything else comes to you on Telegram to countersign.
+            Countersign is an AI agent that pays your company's bills in naira, cedis, shillings, rand, dollars, pounds or euros: rent, salaries, hosting, suppliers. Only bills you listed, only to the account on file, only inside your limits. Anything else comes to you on Telegram to countersign.
           </p>
           <div className="row">
             <a className="btn primary pill lg" href={APP}>{appLabel}</a>

@@ -2,16 +2,33 @@
 import { useEffect, useState } from "react";
 import { api, type Bank, type InvoiceDraft, type Payee, type PayeeWarning } from "../api.ts";
 import { Field, useCompany } from "../App.tsx";
-import { naira, toKobo } from "../format.ts";
+import { naira, symbol, toKobo } from "../format.ts";
+import { CURRENCIES } from "../currency.ts";
 import { Modal, errorText, toast } from "./ui.tsx";
 
-let bankCache: Bank[] | null = null;
-function useBanks() {
-  const [banks, setBanks] = useState<Bank[]>(bankCache ?? []);
+const bankCache = new Map<string, Bank[]>();
+function useBanks(currency: string) {
+  const [banks, setBanks] = useState<Bank[]>(bankCache.get(currency) ?? []);
   useEffect(() => {
-    if (!bankCache) api.banks().then((r) => ((bankCache = r.banks), setBanks(r.banks)), () => {});
-  }, []);
+    const hit = bankCache.get(currency);
+    if (hit) return setBanks(hit);
+    api.banks(currency).then((r) => (bankCache.set(currency, r.banks), setBanks(r.banks)), () => {});
+  }, [currency]);
   return banks;
+}
+
+const acctPattern = (cur: string) => (cur === "NGN" ? "\\d{10}" : "[A-Za-z0-9]{6,20}");
+const acctLabel = (cur: string) => (cur === "NGN" ? "Account number (10 digits)" : "Account number");
+
+/** Pick the currency a payee or bill is in; the company's own comes first. */
+function CurrencyPick({ value, onChange, own, label = "Currency" }: { value: string; onChange: (c: string) => void; own: string; label?: string }) {
+  return (
+    <Field label={label}>
+      <select className="input" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+        {[...CURRENCIES].sort((a, b) => (a.code === own ? -1 : b.code === own ? 1 : 0)).map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}{c.code === own ? " (yours)" : ""}</option>)}
+      </select>
+    </Field>
+  );
 }
 
 const Warnings = ({ list }: { list: PayeeWarning[] }) =>
@@ -25,7 +42,8 @@ const Warnings = ({ list }: { list: PayeeWarning[] }) =>
 
 export function AddPayeeModal({ onClose, onAdded, initial }: { onClose: () => void; onAdded?: (p: Payee) => void; initial?: Partial<{ name: string; bank: string; account: string }> }) {
   const { company, refresh } = useCompany();
-  const banks = useBanks();
+  const [cur, setCur] = useState(company.currency);
+  const banks = useBanks(cur);
   const [name, setName] = useState(initial?.name ?? "");
   const [bank, setBank] = useState(initial?.bank ?? "");
   const [account, setAccount] = useState(initial?.account ?? "");
@@ -63,7 +81,7 @@ export function AddPayeeModal({ onClose, onAdded, initial }: { onClose: () => vo
           setBusy(true);
           setErr(null);
           try {
-            const r = await api.addPayee(company.id, { display_name: name, bank_code: bank, account_number: account.replace(/\s/g, ""), status: approve ? "allowed" : "unknown" });
+            const r = await api.addPayee(company.id, { display_name: name, bank_code: bank, account_number: account.replace(/\s/g, ""), status: approve ? "allowed" : "unknown", currency: cur });
             setResult(r);
             refresh();
           } catch (x) {
@@ -74,13 +92,14 @@ export function AddPayeeModal({ onClose, onAdded, initial }: { onClose: () => vo
         }}
       >
         <Field label="Name, as on the invoice"><input className="input" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <CurrencyPick value={cur} onChange={(c) => (setCur(c), setBank(""))} own={company.currency} label="Account is in" />
         <Field label="Bank">
           <select className="input" required value={bank} onChange={(e) => setBank(e.target.value)}>
             <option value="">Choose a bank</option>
             {banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
           </select>
         </Field>
-        <Field label="Account number (10 digits)"><input className="input mono" required inputMode="numeric" pattern="\d{10}" value={account} onChange={(e) => setAccount(e.target.value)} /></Field>
+        <Field label={acctLabel(cur)}><input className="input mono" required pattern={acctPattern(cur)} value={account} onChange={(e) => setAccount(e.target.value)} /></Field>
         <label className="check"><input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} /> Approve now, so the agent may pay this payee inside your limits</label>
         {err && <div className="error" style={{ marginTop: 12 }}>{err}</div>}
         <div className="foot">
@@ -115,7 +134,8 @@ export function NewBillModal({ onClose }: { onClose: () => void }) {
 
 function BillForm({ draft, onDone }: { draft: InvoiceDraft | null; onDone: () => void }) {
   const { company, refresh } = useCompany();
-  const banks = useBanks();
+  const [cur, setCur] = useState(draft?.currency ?? company.currency);
+  const banks = useBanks(cur);
   const [payees, setPayees] = useState<Payee[]>([]);
   useEffect(() => {
     api.payees(company.id).then((r) => setPayees(r.payees.filter((p) => p.status !== "blocked")), () => {});
@@ -148,11 +168,11 @@ function BillForm({ draft, onDone }: { draft: InvoiceDraft | null; onDone: () =>
           let pid = payeeId;
           if (pid === "new") {
             // A payee from an invoice is not approved until its first payment is countersigned.
-            const r = await api.addPayee(company.id, { display_name: newName, bank_code: newBank, account_number: newAccount.replace(/\s/g, ""), status: draft ? "unknown" : "allowed" });
+            const r = await api.addPayee(company.id, { display_name: newName, bank_code: newBank, account_number: newAccount.replace(/\s/g, ""), status: draft ? "unknown" : "allowed", currency: cur });
             pid = r.payee.id;
             setWarnings(r.warnings);
           }
-          await api.addBill(company.id, { payee_id: pid, amount: toKobo(amt), first_due: due, interval_months: repeat, periods: null, memo, critical });
+          await api.addBill(company.id, { payee_id: pid, amount: toKobo(amt), first_due: due, interval_months: repeat, periods: null, memo, critical, currency: cur });
           toast("Bill listed. The agent will look at it on its next round.");
           refresh();
           onDone();
@@ -187,13 +207,14 @@ function BillForm({ draft, onDone }: { draft: InvoiceDraft | null; onDone: () =>
                 {banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
               </select>
             </Field>
-            <Field label="Account number"><input className="input mono" required pattern="\d{10}" value={newAccount} onChange={(e) => setNewAccount(e.target.value)} /></Field>
+            <Field label="Account number"><input className="input mono" required pattern={acctPattern(cur)} value={newAccount} onChange={(e) => setNewAccount(e.target.value)} /></Field>
           </div>
           <span className="muted" style={{ fontSize: 13 }}>The bank's name for this account is checked when you save.{draft ? " A payee read from an invoice needs your countersignature on its first payment." : ""}</span>
         </div>
       )}
+      <CurrencyPick value={cur} onChange={setCur} own={company.currency} label="Pay in" />
       <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-        <Field label="Amount (₦)"><input className="input num" required inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
+        <Field label={`Amount (${symbol(cur)})`}><input className="input num" required inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
         <Field label="First due"><input className="input" type="date" required value={due} onChange={(e) => setDue(e.target.value)} /></Field>
         <Field label="Repeats">
           <select className="input" value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>
@@ -207,7 +228,10 @@ function BillForm({ draft, onDone }: { draft: InvoiceDraft | null; onDone: () =>
       </div>
       <Field label="What it's for"><input className="input" maxLength={200} value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="Office internet, monthly" /></Field>
       <label className="check"><input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} /> Critical (salaries, rent): paid first, never held back to wait for money</label>
-      {amt && toKobo(amt) > company.per_payment_cap && (
+      {cur !== company.currency && (
+        <p className="muted" style={{ fontSize: 14 }}>This bill is in {cur}, and your limits are in {company.currency}. It is paid from your {cur} balance, and always comes to you to countersign.</p>
+      )}
+      {cur === company.currency && amt && toKobo(amt) > company.per_payment_cap && (
         <p className="muted" style={{ fontSize: 14 }}>{naira(toKobo(amt))} is over your {naira(company.per_payment_cap)} per-payment limit, so it will come to you to countersign.</p>
       )}
       {err && <div className="error" style={{ marginTop: 12 }}>{err}</div>}

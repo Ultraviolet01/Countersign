@@ -3,7 +3,7 @@
  * a one-time code the signed-in owner creates in the app, so only the
  * owner's chat can approve. Every approval asks once more before money moves.
  */
-import { naira } from "../policy.ts";
+import { money } from "../currency.ts";
 import type { Countersign, NotifyEvent, Proposal } from "../service.ts";
 
 type Button = { text: string; callback_data?: string; url?: string };
@@ -51,6 +51,7 @@ const REASONS: Record<string, string> = {
   unusual_amount: "Much higher than usual for this payee",
   insufficient_balance: "Not enough money in the account",
   below_cash_buffer: "Would go below your cash buffer",
+  foreign_currency: "It is in another currency than your limits",
   agent_flagged: "The agent's check flagged it",
 };
 
@@ -99,11 +100,11 @@ Its key "${esc(ev.label)}" ended on ${day}, so no bills are being paid. Create a
         this.appUrl ? [[{ text: "Open Countersign", url: this.appUrl }]] : undefined,
       );
     } else if (ev.type === "shortfall") {
-      const list = ev.bills.slice(0, 5).map((b) => `• ${esc(b.payee)} · ${naira(b.amount)}${b.critical ? " (critical)" : ""}`).join("\n");
+      const list = ev.bills.slice(0, 5).map((b) => `• ${esc(b.payee)} · ${money(b.amount, company.currency)}${b.critical ? " (critical)" : ""}`).join("\n");
       await this.tg.send(
         company.telegram_chat_id,
         `📉 <b>Money runs short on ${ev.date}</b> · ${esc(company.name)}
-After that day's bills the balance would be ${naira(ev.balanceAfter)}, under your ${naira(ev.cashBuffer)} cash buffer.
+After that day's bills the balance would be ${money(ev.balanceAfter, company.currency)}, under your ${money(ev.cashBuffer, company.currency)} cash buffer.
 ${list}
 Top up before then, or the agent will hold these for you.`,
       );
@@ -112,7 +113,7 @@ Top up before then, or the agent will hold these for you.`,
       if (pm) {
         await this.tg.send(
           company.telegram_chat_id,
-          `❌ <b>Payment failed</b> · ${esc(company.name)}\n${esc(pm.payee_name)} · ${naira(pm.amount)}\n${esc(pm.failure_reason ?? pm.provider_status ?? "")}\nThe bill is free to pay again.`,
+          `❌ <b>Payment failed</b> · ${esc(company.name)}\n${esc(pm.payee_name)} · ${money(pm.amount, pm.currency)}\n${esc(pm.failure_reason ?? pm.provider_status ?? "")}\nThe bill is free to pay again.`,
         );
       }
     }
@@ -122,7 +123,7 @@ Top up before then, or the agent will hold these for you.`,
     const lines = [
       `✍️ <b>Countersign needed</b> · ${esc(companyName)}`,
       ``,
-      `<b>${esc(p.payee_name)}</b> · ${naira(p.amount)}`,
+      `<b>${esc(p.payee_name)}</b> · ${money(p.amount, p.currency)}`,
       p.memo ? esc(p.memo) : "",
       ``,
       `<b>Why it waits for you:</b> ${esc(REASONS[p.reason_code] ?? p.reason_code)}`,
@@ -136,7 +137,7 @@ Top up before then, or the agent will hold these for you.`,
 
   private async sendProposal(chatId: string, companyName: string, p: Awaited<ReturnType<Countersign["proposals"]>>[number]) {
     await this.tg.send(chatId, this.proposalText(companyName, p), [
-      [{ text: `✍️ Countersign ${naira(p.amount)}`, callback_data: `ap:${p.id}` }],
+      [{ text: `✍️ Countersign ${money(p.amount, p.currency)}`, callback_data: `ap:${p.id}` }],
       [
         { text: "Reject", callback_data: `rj:${p.id}` },
         { text: "Reject and block payee", callback_data: `bk:${p.id}` },
@@ -188,8 +189,9 @@ Top up before then, or the agent will hold these for you.`,
       return this.tg.send(chatId, "Hi, I'm Countersign. Your agent pays your bills inside your limits, and anything else comes here for you to countersign.\n\nTo start, open the app, press Link Telegram (on the Overview checklist or in Rules), and send me the code: <code>/link CODE</code>");
     }
     if (command === "/balance") {
-      const bal = await this.cs.balance();
-      return this.tg.send(chatId, `💰 Balance: <b>${naira(bal)}</b>`);
+      const lines: string[] = [];
+      for (const co of companies) lines.push(`💰 ${esc(co.name)}: <b>${money(await this.cs.balance(co.currency), co.currency)}</b>`);
+      return this.tg.send(chatId, lines.join("\n"));
     }
     if (command === "/pending") {
       let any = false;
@@ -205,7 +207,7 @@ Top up before then, or the agent will hold these for you.`,
       const lines: string[] = [];
       for (const co of companies) {
         for (const it of await this.cs.due(co.id, 14)) {
-          lines.push(`${it.dueAt.toISOString().slice(0, 10)} · ${esc(it.payee.display_name)} · ${naira(it.bill.amount)} · ${esc(it.decision.message)}`);
+          lines.push(`${it.dueAt.toISOString().slice(0, 10)} · ${esc(it.payee.display_name)} · ${money(it.bill.amount, it.bill.currency)} · ${esc(it.decision.message)}`);
         }
       }
       return this.tg.send(chatId, lines.length ? `<b>Next 14 days</b>\n${lines.join("\n")}` : "No bills due in the next 14 days.");
@@ -219,8 +221,8 @@ Top up before then, or the agent will hold these for you.`,
       const lines: string[] = [];
       for (const co of companies) {
         const f = await this.cs.forecast(co.id, 14);
-        lines.push(`<b>${esc(co.name)}</b> · now ${naira(f.balance)}`);
-        for (const day of f.days.filter((x) => x.bills.length)) lines.push(`${day.date} · out ${naira(day.out)} · left ${naira(day.balanceAfter)}`);
+        lines.push(`<b>${esc(co.name)}</b> · now ${money(f.balance, co.currency)}`);
+        for (const day of f.days.filter((x) => x.bills.length)) lines.push(`${day.date} · out ${money(day.out, co.currency)} · left ${money(day.balanceAfter, co.currency)}`);
         lines.push(f.shortfall ? `⚠️ Under your cash buffer on ${f.shortfall.date}.` : `✅ Stays above your cash buffer.`);
       }
       return this.tg.send(chatId, lines.join("\n"));
@@ -244,8 +246,8 @@ Top up before then, or the agent will hold these for you.`,
       if (action === "ap") {
         // One more tap before money moves.
         await this.tg.answer(q.id);
-        return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n<b>Pay ${esc(proposal.payee_name)} ${naira(proposal.amount)} now?</b>`, [
-          [{ text: `Yes, pay ${naira(proposal.amount)}`, callback_data: `cf:${proposal.id}` }],
+        return this.tg.edit(chatId, messageId, `${this.proposalText(companyName, proposal)}\n\n<b>Pay ${esc(proposal.payee_name)} ${money(proposal.amount, proposal.currency)} now?</b>`, [
+          [{ text: `Yes, pay ${money(proposal.amount, proposal.currency)}`, callback_data: `cf:${proposal.id}` }],
           [{ text: "Not now", callback_data: `bx:${proposal.id}` }],
         ]);
       }

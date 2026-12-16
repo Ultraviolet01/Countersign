@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { TransferRejected, type PayeeAccount, type Provider, type TransferRequest, type TransferResult, type TransferStatus } from "./types.ts";
 
 /**
- * Paystack Transfers (NGN). Amounts are in kobo, as Paystack expects.
+ * Paystack Transfers. Amounts are in minor units (kobo, pesewas, cents), as Paystack expects. NGN is the tested rail; other currencies work only where the Paystack account is enabled for them.
  * API: https://paystack.com/docs/api/transfer/
  */
 export class PaystackProvider implements Provider {
@@ -35,16 +35,16 @@ export class PaystackProvider implements Provider {
       name: p.resolvedName ?? p.displayName,
       account_number: p.accountNumber,
       bank_code: p.bankCode,
-      currency: "NGN",
+      currency: p.currency ?? "NGN",
     });
     if (!r.ok) throw new Error(`Paystack could not create the recipient: ${r.json.message ?? r.status}`);
     return r.json.data.recipient_code as string;
   }
 
-  async getBalance() {
+  async getBalance(currency = "NGN") {
     const r = await this.call("GET", "/balance");
     if (!r.ok) throw new Error(`Paystack balance failed: ${r.json.message ?? r.status}`);
-    const ngn = (r.json.data as { currency: string; balance: number }[]).find((b) => b.currency === "NGN");
+    const ngn = (r.json.data as { currency: string; balance: number }[]).find((b) => b.currency === currency);
     return ngn?.balance ?? 0;
   }
 
@@ -57,7 +57,7 @@ export class PaystackProvider implements Provider {
       recipient: req.payee.recipientRef,
       reference: req.reference,
       reason: req.narration.slice(0, 100),
-      currency: "NGN",
+      currency: req.currency,
     });
     // 4xx means Paystack refused the request: nothing was sent.
     if (!r.ok && r.status >= 400 && r.status < 500) throw new TransferRejected(r.json.message ?? `HTTP ${r.status}`);

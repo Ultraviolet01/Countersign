@@ -8,6 +8,7 @@ const SECTIONS = [
   ["agent", "Run the agent"],
   ["web", "The web app"],
   ["google", "Google sign-in"],
+  ["currencies", "Currencies and countries"],
   ["providers", "Payout providers"],
   ["excel", "Excel in and out"],
   ["api", "API reference"],
@@ -102,6 +103,12 @@ export default function Docs() {
         </ol>
       </Sec>
 
+      <Sec id="currencies" title="Currencies and countries">
+        <p>Each company has one currency, chosen when it is made: naira, Ghanaian cedi, Kenyan shilling, South African rand, US dollar, pound or euro. Its limits, cash buffer, balance and forecast are all in that currency, and amounts are stored in minor units (kobo, pesewas, cents). One account can hold companies in different countries, each with its own currency and bank list.</p>
+        <p>A company can also pay a bill in another currency, for example a naira company paying a US hosting bill in dollars. Limits are never compared across currencies, because there is no exchange rate to trust: such a bill always comes to the owner to countersign, and is paid from the balance in its own currency. The agent only ever pays bills in the company's own currency.</p>
+        <p className="dp-note">Naira is the rail tested against Paystack and Flutterwave. The demo bank handles every currency. For the others, live payouts work only where your provider account is enabled for that currency and country.</p>
+      </Sec>
+
       <Sec id="providers" title="Payout providers">
         <div className="dp-cards">
           <div>
@@ -124,7 +131,7 @@ export default function Docs() {
       </Sec>
 
       <Sec id="excel" title="Excel in and out">
-        <p><b>Import</b> up to 50 bills from the first sheet of an Excel workbook or a CSV, with every line checked before anything is saved. Columns, in any order: <code>payee</code>, <code>bank</code> (code or name), <code>account_number</code>, <code>amount</code> (naira), <code>due</code> (YYYY-MM-DD), and optionally <code>repeat</code>, <code>periods</code>, <code>memo</code>, <code>critical</code>. A template is at <code>/v1/templates/bills.xlsx</code>.</p>
+        <p><b>Import</b> up to 50 bills from the first sheet of an Excel workbook or a CSV, with every line checked before anything is saved. Columns, in any order: <code>payee</code>, <code>bank</code> (code or name), <code>account_number</code>, <code>amount</code> (in the company's currency), <code>due</code> (YYYY-MM-DD), and optionally <code>repeat</code>, <code>periods</code>, <code>memo</code>, <code>critical</code>. A template is at <code>/v1/templates/bills.xlsx</code>.</p>
         <p><b>Export</b> a treasury report for any period, with nine sheets: Summary, Activity, Ledger, Upcoming, Forecast, Payees, Bills, Rule changes and Accounts. <a className="dp-code" href={`${REPO}/raw/main/docs/sample-treasury-report.xlsx`}>Download a sample</a>.</p>
       </Sec>
 
