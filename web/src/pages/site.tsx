@@ -2,12 +2,11 @@
 // Keel's guide.tsx and Sluice's site.tsx do: a sticky nav that marks the page
 // you're on, sections that rise in as you scroll, and one footer.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { demoMode } from "../auth.ts";
 
 export const REPO = (import.meta.env.VITE_REPO_URL as string | undefined) || "https://github.com/Ultraviolet01/Countersign";
 export const SRC = `${REPO}/blob/main`;
 export const APP = "#/app";
-export const appLabel = demoMode ? "Open the demo" : "Open app";
+export const appLabel = "Open app";
 
 type Page = "how-it-works" | "security" | "docs";
 const PAGES: [Page, string][] = [
