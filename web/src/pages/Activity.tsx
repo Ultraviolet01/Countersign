@@ -30,7 +30,11 @@ export default function Activity() {
   const countersigned = items.filter((a) => a.type === "Countersigned");
   const sent = items.filter((a) => a.type === "Sent to you");
   const refused = items.filter((a) => a.type === "Refused");
-  const moved = [...paidAgent, ...countersigned].reduce((s, a) => s + Math.abs(a.amount ?? 0), 0);
+  // Totals per currency: dollars are never added to naira.
+  const byCur = new Map<string, number>();
+  for (const a of [...paidAgent, ...countersigned]) byCur.set(a.currency, (byCur.get(a.currency) ?? 0) + Math.round(Math.abs(a.amount ?? 0) * 100));
+  const moved = byCur.get(baseCurrency()) ?? 0;
+  const others = [...byCur].filter(([c]) => c !== baseCurrency()).map(([c, v]) => `+ ${naira(v, { currency: c })}`).join(" · ");
   const handled = paidAgent.length + countersigned.length;
   const pct = handled ? Math.round((paidAgent.length / handled) * 100) : 0;
   const periodName = PERIODS.find((p) => p[0] === period)![1].toLowerCase();
@@ -48,7 +52,7 @@ export default function Activity() {
       </div>
 
       <div className="grid g-4">
-        <Stat label={`Paid, ${periodName}`} value={amount(Math.round(moved * 100))} unit={baseCurrency()} />
+        <Stat label={`Paid, ${periodName}`} value={amount(moved)} unit={baseCurrency()} extra={others} />
         <Stat label="Handled alone" value={`${paidAgent.length} of ${handled}`} unit={handled ? `${pct}%` : ""} tone="green" />
         <Stat label="Waited for you" value={String(sent.length)} unit={openCount ? `${openCount} still open` : `${countersigned.length} countersigned`} tone="gold" />
         <Stat label="Refused by the rules" value={String(refused.length)} unit={refused.length ? topReason(refused) : "none"} tone="red" />
@@ -116,7 +120,7 @@ function topReason(list: ActivityItem[]) {
   return count === list.length ? (list.length === 1 ? rule.toLowerCase() : `all: ${rule.toLowerCase()}`) : `most: ${rule.toLowerCase()}`;
 }
 
-function Stat({ label, value, unit, tone }: { label: string; value: string; unit?: string; tone?: "green" | "gold" | "red" }) {
+function Stat({ label, value, unit, tone, extra }: { label: string; value: string; unit?: string; tone?: "green" | "gold" | "red"; extra?: string }) {
   const colour = tone === "green" ? "var(--green)" : tone === "gold" ? "#9a6a1c" : tone === "red" ? "var(--red)" : undefined;
   return (
     <div className="card">
@@ -125,6 +129,7 @@ function Stat({ label, value, unit, tone }: { label: string; value: string; unit
         <span className="big sm">{value}</span>
         {unit && <span style={{ color: colour ?? "var(--muted)", fontSize: 15 }}>{unit}</span>}
       </div>
+      {extra && <div className="muted num" style={{ fontSize: 13, marginTop: 4 }}>{extra}</div>}
     </div>
   );
 }

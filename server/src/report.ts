@@ -332,7 +332,9 @@ export function buildReport(r: ReportData): Sheet[] {
   // ----------------------------------------------------------- summary
   const count = (type: string) => activity.filter((a) => a[3] === type).length;
   const out = (by: "agent" | "owner") => pays.filter((p) => p.paid_by === by && p.status !== "failed" && p.status !== "reversed");
-  const sum = (ps: Payment[]) => N(ps.reduce((a, p) => a + p.amount, 0));
+  // Only the company's own currency is summed; bills in other currencies are never added in.
+  const curOf = new Map(r.bills.map((b) => [b.id, (b as { currency?: string }).currency ?? CUR]));
+  const sum = (ps: Payment[]) => N(ps.filter((p) => (curOf.get(p.bill_id) ?? CUR) === CUR).reduce((a, p) => a + p.amount, 0));
   const openNow = r.due.filter((d) => d.openProposalId).length;
   const next14 = r.forecast?.days.reduce((a, d) => a + d.out, 0) ?? 0;
   const summary: Cell[][] = [

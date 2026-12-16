@@ -127,7 +127,7 @@ function Detail({ p, company, bankName, balance, onDone }: { p: Proposal; compan
         <span className="muted">{p.currency}</span>
       </div>
 
-      <div className="flow" style={{ marginTop: 22, gridTemplateColumns: "minmax(0,1fr) 150px minmax(0,1fr)", gap: 16 }}>
+      <div className="flow flow-pay" style={{ marginTop: 22, gridTemplateColumns: "minmax(0,1fr) 150px minmax(0,1fr)", gap: 16 }}>
         <div className="end">
           <div className="muted" style={{ fontSize: 13 }}>Paystack</div>
           <div style={{ fontSize: 17, margin: "4px 0" }}>Payout account</div>

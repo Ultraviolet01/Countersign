@@ -73,7 +73,7 @@ export default function Rules() {
 function MismatchBanner({ p, bank, onDone }: { p: Payee; bank: string; onDone: () => void }) {
   const { company } = useCompany();
   return (
-    <div className="card gold" style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 30, alignItems: "center" }}>
+    <div className="card gold mm-banner" style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 30, alignItems: "center" }}>
       <div>
         <div className="row">
           <span className="chip" style={{ background: "#fff", color: "#9a6a1c" }}>The bank's name doesn't match</span>
@@ -103,7 +103,7 @@ function UnusualBanner({ p, history }: { p: Proposal; history: Payment[] }) {
   const all = [...history.map((h) => ({ label: shortDate(h.created_at), v: h.amount, hi: false })), { label: "Now", v: p.amount, hi: true }];
   const max = Math.max(...all.map((x) => x.v));
   return (
-    <div className="card gold" style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 30, alignItems: "center" }}>
+    <div className="card gold mm-banner" style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 30, alignItems: "center" }}>
       <div>
         <div className="row">
           <span className="chip" style={{ background: "#fff", color: "#9a6a1c" }}>Unusual amount</span>

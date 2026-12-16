@@ -177,7 +177,7 @@ export default function Overview() {
                     <tr key={`${it.bill_id}-${it.period}`} className="clickable" onClick={() => go(`#/app/bills/${it.bill_id}`)}>
                       <td>{it.payee.name}</td>
                       <td className="nowrap">{shortDate(it.due_at)}</td>
-                      <td className="right num">{amount(it.amount)}</td>
+                      <td className="right num">{it.currency && it.currency !== baseCurrency() ? naira(it.amount, { currency: it.currency }) : amount(it.amount)}</td>
                       <td className="right">{dueChip(it.open_proposal_id, it.decision.outcome, it.decision.reason, short ? f.cash_buffer - short.balance_after : 0)}</td>
                     </tr>
                   );

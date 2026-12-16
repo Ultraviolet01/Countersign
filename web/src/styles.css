@@ -407,3 +407,38 @@ a.linkbtn { text-decoration: none; }
 .signedin { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; margin-top: 12px; padding: 0 4px; }
 .signedin .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck.next { background: #f6fbf9; }
+
+/* Spacing and overflow: nothing may be wider than its column. */
+.grid > * { min-width: 0; }
+.grid { grid-template-columns: minmax(0, 1fr); }
+.g-main { grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); }
+.g-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
+.g-rules { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+@media (max-width: 1200px) { .g-main, .g-split, .g-rules { grid-template-columns: minmax(0, 1fr) !important; } .g-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .g-3, .g-4 { grid-template-columns: minmax(0, 1fr); } }
+.card { min-width: 0; }
+.card .row { flex-wrap: wrap; row-gap: 2px; }
+.big { font-size: clamp(30px, 3.4vw, 46px); white-space: nowrap; }
+.big.md { font-size: clamp(26px, 2.6vw, 36px); }
+.big.sm { font-size: clamp(22px, 2.1vw, 30px); }
+.card:has(> table.t), .card:has(> div > table.t) { overflow-x: auto; }
+.stat-strip > div { padding: 24px 22px !important; }
+@media (min-width: 861px) { .stat-strip { grid-template-columns: 1.35fr 1.35fr 1fr 1fr !important; } }
+.g-split table.t th, .g-split table.t td { padding: 12px 10px; }
+table.t.wide th, table.t.wide td { padding: 12px 10px; }
+.g-split table.t th:last-child, .g-split table.t td:last-child { padding-right: 0; }
+.item.between { gap: 10px 20px; }
+@media (max-width: 860px) {
+  .stat-strip .big, .card .big { font-size: 24px; }
+  .mm-banner, .flow-pay { grid-template-columns: minmax(0, 1fr) !important; gap: 14px !important; }
+  .item.between > :last-child:not(:first-child) { margin-top: 4px; }
+}
+.item.between + .item.between, .item.between + div > .item.between:first-child { border-top: 1px solid var(--line-2); padding-top: 16px; margin-top: 16px; }
+.list > .item + .item { margin-top: 0; }
+.flow-pay .arrow { transform: none !important; }
+@media (max-width: 860px) {
+  .flow-pay .arrow svg { transform: rotate(90deg); }
+  .stat-strip .big { font-size: 20px !important; }
+}
