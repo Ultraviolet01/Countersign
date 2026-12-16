@@ -1,3 +1,4 @@
+import { startTelegramLink, TELEGRAM_BOT } from "../components/telegram.ts";
 import { useState } from "react";
 import { api, type Forecast } from "../api.ts";
 import { go, useCompany } from "../App.tsx";
@@ -335,7 +336,7 @@ function Setup({ company, setup, balance, onPayee, onBill }: { company: string; 
   const { company: co, refresh } = useCompany();
   const [key, setKey] = useState<{ token: string; expires: string } | null>(null);
   const [link, setLink] = useState<{ code: string; instructions: string } | null>(null);
-  const bot = import.meta.env.VITE_TELEGRAM_BOT as string | undefined;
+  const bot = TELEGRAM_BOT;
   // Sluice's "Fund the vault": here, money in the payout account above the cash buffer.
   const funded = balance !== null && balance > co.cash_buffer;
   const steps = [...setup.steps];
@@ -347,7 +348,7 @@ function Setup({ company, setup, balance, onPayee, onBill }: { company: string; 
     payee: <button className="btn primary small" onClick={onPayee}>Add payee</button>,
     bill: <button className="btn small" onClick={onBill}>New bill</button>,
     agent: <button className="btn small" onClick={() => api.hireAgent(co.id, "agent", 90, true).then(() => (toast("Countersign is running the agent for you."), refresh()), (e) => toast(errorText(e)))}>Hire the agent</button>,
-    telegram: <button className="btn small" onClick={() => api.telegramLink(co.id).then(setLink, (e) => toast(errorText(e)))}>Link Telegram</button>,
+    telegram: <button className="btn small" onClick={() => startTelegramLink(co.id, setLink)}>Link Telegram</button>,
   };
   const next = steps.find((x) => !x.done);
   return (

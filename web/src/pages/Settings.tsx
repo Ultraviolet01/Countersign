@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type AgentKey } from "../api.ts";
 import { signOut, whoAmI } from "../auth.ts";
 import { useCompany } from "../App.tsx";
+import { startTelegramLink, TELEGRAM_BOT } from "../components/telegram.ts";
 import { Chip, Modal, errorText, toast, useLoad } from "../components/ui.tsx";
 import { naira, shortDate } from "../format.ts";
 
@@ -24,7 +25,7 @@ const Row = ({ title, sub, children }: { title: string; sub?: React.ReactNode; c
 
 export default function Settings() {
   const { company, agentKey, refresh } = useCompany();
-  const bot = import.meta.env.VITE_TELEGRAM_BOT as string | undefined;
+  const bot = TELEGRAM_BOT;
   const [name, setName] = useState(company.name);
   const [token, setToken] = useState<string | null>(null);
   const [link, setLink] = useState<{ code: string } | null>(null);
@@ -108,7 +109,7 @@ export default function Settings() {
         <div style={{ marginTop: 14 }}>
           <Row title={company.telegram_chat_id ? "Linked" : "Not linked"} sub={company.telegram_chat_id ? "Bills that need you arrive there with Countersign, Reject and Reject and block payee buttons." : "Until it's linked, approve bills here on the Approvals page."}>
             <span className="row" style={{ gap: 8 }}>
-              <button className="btn small" onClick={() => api.telegramLink(company.id).then(setLink, (e) => toast(errorText(e)))}>{company.telegram_chat_id ? "Link again" : "Link Telegram"}</button>
+              <button className="btn small" onClick={() => startTelegramLink(company.id, setLink)}>{company.telegram_chat_id ? "Link again" : "Link Telegram"}</button>
               {company.telegram_chat_id && <button className="btn small" onClick={() => confirm("Unlink Telegram? Alerts stop until you link again.") && run(() => api.telegramUnlink(company.id), "Telegram unlinked.")}>Unlink</button>}
             </span>
           </Row>
@@ -148,9 +149,18 @@ export default function Settings() {
       )}
       {link && (
         <Modal title="Link Telegram" sub="Countersign and reject from your phone." onClose={() => setLink(null)}>
-          <p>{bot ? <><a className="btn primary" href={`https://t.me/${bot}?start=${link.code}`} target="_blank" rel="noreferrer">Open @{bot} and link</a> or send</> : "Send"} this to the Countersign bot on Telegram, within 15 minutes:</p>
-          <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/link {link.code}</code>
-          <p className="muted" style={{ fontSize: 14 }}>The code works once.</p>
+          {bot ? (
+            <>
+              <p>Telegram should have opened. If it didn't, tap here:</p>
+              <a className="btn primary" href={`https://t.me/${bot}?start=${link.code}`} target="_blank" rel="noreferrer">Open @{bot} and tap Start</a>
+              <p className="muted" style={{ fontSize: 14 }}>Or send <code>/link {link.code}</code> to the bot yourself. The code works once and expires in 15 minutes.</p>
+            </>
+          ) : (
+            <>
+              <p className="muted">This copy of Countersign has no Telegram bot connected, so there is nothing to open. If you run the bot yourself, send this to it within 15 minutes:</p>
+              <code className="key" style={{ display: "block", padding: 14, fontSize: 18 }}>/link {link.code}</code>
+            </>
+          )}
         </Modal>
       )}
     </>
